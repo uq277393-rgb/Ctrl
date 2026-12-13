@@ -1,0 +1,2153 @@
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  LayoutDashboard,
+  Brain,
+  FolderKanban,
+  Mail,
+  Cpu,
+  Workflow,
+  Shield,
+  Activity,
+  Users,
+  LogOut,
+} from 'lucide-react';
+import {
+  auth,
+  googleProvider,
+  ADMIN_EMAIL,
+  isAdminUser,
+  syncUserProfileToFirestore,
+  loadWorkspaceFromFirestore,
+  saveWorkspaceToFirestore,
+} from './firebase';
+import { useLocalStorage } from './hooks/useLocalStorage';
+import {
+  analyzeCtrlInstruction,
+  type CtrlExecutionPlan,
+} from './utils/ctrlEngine';
+import {
+  BUILTIN_MIND_SKILLS,
+  type MindWorkspaceContext,
+} from './utils/ctrlMind';
+import {
+  buildWorkspaceBackup,
+  computeWorkspaceAnalytics,
+  parseWorkspaceBackup,
+} from './utils/dataIntel';
+import type {
+  NavSection,
+  TaskItem,
+  QuickNote,
+  VaultItem,
+  VaultCategory,
+  ManagedDevice,
+  AutomationWorkflow,
+  WorkflowStep,
+  WorkflowTrigger,
+  AuditLogEntry,
+  AuditPillar,
+  ProjectItem,
+  ProjectStatus,
+  AccountRecord,
+  EmailRecord,
+  EmailFolder,
+  SystemConnector,
+  MindActionType,
+  MindSkill,
+  InAppViewerTarget,
+} from './types';
+import { LoginModal } from './components/LoginModal';
+import { TopBar, type TopSearchCandidate } from './components/TopBar';
+import { CtrlAlertBanner } from './components/CtrlAlertBanner';
+import { CommandCenter } from './components/CommandCenter';
+import { CtrlMindPage } from './components/CtrlMindPage';
+import { ProjectsPage } from './components/ProjectsPage';
+import { AccountsEmailPage } from './components/AccountsEmailPage';
+import { SystemsPage } from './components/SystemsPage';
+import { AutomationPage } from './components/AutomationPage';
+import { SecurityHubPage } from './components/SecurityHubPage';
+import { MonitoringPage } from './components/MonitoringPage';
+import { EnrollDeviceView } from './components/EnrollDeviceView';
+import { InAppViewerModal } from './components/InAppViewerModal';
+import { AdminAccountsPage } from './components/AdminAccountsPage';
+import { OfflineIndicator } from './components/PWAInstallButton';
+
+const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
+  {
+    id: 'dashboard',
+    label: 'Command Center',
+    icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'mind',
+    label: 'CTRL Mind',
+    icon: <Brain className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    icon: <FolderKanban className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'comms',
+    label: 'Accounts & Email',
+    icon: <Mail className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'systems',
+    label: 'Core Systems',
+    icon: <Cpu className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'automation',
+    label: 'Automation',
+    icon: <Workflow className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'security',
+    label: 'Security',
+    icon: <Shield className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'monitoring',
+    label: 'Monitoring',
+    icon: <Activity className="h-4 w-4" aria-hidden="true" />,
+  },
+];
+
+const SEARCH_SHORTCUTS: Record<string, string> = {
+  youtube: 'https://www.youtube.com',
+  google: 'https://www.google.com',
+  gmail: 'https://mail.google.com',
+  remotedesktop: 'https://remotedesktop.google.com/access',
+  airdroid: 'https://web.airdroid.com',
+  tailscale: 'https://login.tailscale.com/admin/machines',
+  rustdesk: 'https://rustdesk.com',
+  tryhackme: 'https://tryhackme.com',
+  hackthebox: 'https://www.hackthebox.com',
+  owasp: 'https://owasp.org',
+  kali: 'https://www.kali.org',
+  virustotal: 'https://www.virustotal.com',
+  shodan: 'https://www.shodan.io',
+  cyberchef: 'https://gchq.github.io/CyberChef/',
+  mitre: 'https://attack.mitre.org',
+};
+
+const SECTION_COMMANDS: Record<string, NavSection> = {
+  home: 'dashboard',
+  dashboard: 'dashboard',
+  mind: 'mind',
+  brain: 'mind',
+  ai: 'mind',
+  chat: 'mind',
+  project: 'projects',
+  projects: 'projects',
+  account: 'comms',
+  accounts: 'comms',
+  email: 'comms',
+  emails: 'comms',
+  mail: 'comms',
+  core: 'systems',
+  control: 'systems',
+  device: 'systems',
+  devices: 'systems',
+  systems: 'systems',
+  tools: 'systems',
+  mobile: 'systems',
+  pc: 'systems',
+  ssh: 'systems',
+  mqtt: 'systems',
+  iot: 'systems',
+  terminal: 'systems',
+  gateway: 'systems',
+  automation: 'automation',
+  workflow: 'automation',
+  workflows: 'automation',
+  webhook: 'automation',
+  webhooks: 'automation',
+  hook: 'automation',
+  security: 'security',
+  vault: 'security',
+  courses: 'security',
+  learn: 'security',
+  monitoring: 'monitoring',
+  monitor: 'monitoring',
+  logs: 'monitoring',
+  audit: 'monitoring',
+};
+
+function createId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export default function App() {
+  const [userName, setUserName] = useLocalStorage<string>('ctrl_user_name', '');
+  const [tasks, setTasks] = useLocalStorage<TaskItem[]>('ctrl_tasks', []);
+  const [notes, setNotes] = useLocalStorage<QuickNote[]>('ctrl_notes', []);
+  const [projects, setProjects] = useLocalStorage<ProjectItem[]>(
+    'ctrl_projects',
+    []
+  );
+  const [accounts, setAccounts] = useLocalStorage<AccountRecord[]>(
+    'ctrl_accounts',
+    []
+  );
+  const [emails, setEmails] = useLocalStorage<EmailRecord[]>('ctrl_emails', []);
+  const [vaultItems, setVaultItems] = useLocalStorage<VaultItem[]>(
+    'ctrl_vault',
+    []
+  );
+  const [completedModuleIds, setCompletedModuleIds] = useLocalStorage<string[]>(
+    'ctrl_completed_courses',
+    []
+  );
+  const [devices, setDevices] = useLocalStorage<ManagedDevice[]>(
+    'ctrl_devices',
+    []
+  );
+  const [workflows, setWorkflows] = useLocalStorage<AutomationWorkflow[]>(
+    'ctrl_workflows',
+    []
+  );
+  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>(
+    'ctrl_audit_logs',
+    []
+  );
+  const [connectors, setConnectors] = useLocalStorage<SystemConnector[]>(
+    'ctrl_connectors',
+    []
+  );
+
+  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [emailDraftSeed, setEmailDraftSeed] = useState<{
+    to: string;
+    subject: string;
+  } | null>(null);
+  const [alertMessage, setAlertMessage] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [trainedMindSkills, setTrainedMindSkills] = useState<MindSkill[]>([]);
+  const [disabledBuiltinMindIds, setDisabledBuiltinMindIds] = useState<string[]>([]);
+  const [incomingMindPrompt, setIncomingMindPrompt] = useState<string | null>(null);
+  const [inAppTarget, setInAppTarget] = useState<InAppViewerTarget | null>(null);
+  const [mailRefreshNonce, setMailRefreshNonce] = useState(0);
+  const [scheduleRefreshNonce, setScheduleRefreshNonce] = useState(0);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const initialSessionKey = useMemo(() => createId(), []);
+  const [sessionKey] = useLocalStorage<string>('ctrl_session_key', initialSessionKey);
+  const [enrollToken, setEnrollToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('enroll');
+    return raw && raw.trim() ? raw.trim() : null;
+  });
+
+  const refreshMindSkills = useCallback(async () => {
+    try {
+      const res = await fetch('/api/mind/skills');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        trainedSkills?: MindSkill[];
+        disabledBuiltinIds?: string[];
+      };
+      if (data.ok) {
+        setTrainedMindSkills(data.trainedSkills || []);
+        setDisabledBuiltinMindIds(data.disabledBuiltinIds || []);
+      }
+    } catch {
+      // Built-in CTRL Mind skills still work cleanly offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMindSkills();
+  }, [refreshMindSkills]);
+
+  const activeMindSkills = useMemo(() => {
+    const trainedMap = new Map(trainedMindSkills.map((s) => [s.id, s]));
+    const enabledBuiltins = BUILTIN_MIND_SKILLS.filter(
+      (b) => !disabledBuiltinMindIds.includes(b.id) && !trainedMap.has(b.id)
+    );
+    return [...trainedMindSkills, ...enabledBuiltins];
+  }, [trainedMindSkills, disabledBuiltinMindIds]);
+
+  const appendAuditLog = useCallback(
+    (
+      pillar: AuditPillar,
+      action: string,
+      detail: string,
+      status: 'Verified' | 'Warning' = 'Verified'
+    ) => {
+      const entry: AuditLogEntry = {
+        id: createId(),
+        pillar,
+        action,
+        detail,
+        status,
+        timestamp: new Date().toISOString(),
+      };
+      setAuditLogs((prev) => [entry, ...prev].slice(0, 100));
+    },
+    [setAuditLogs]
+  );
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        const display =
+          user.displayName?.trim() ||
+          user.email?.split('@')[0] ||
+          'Operator';
+        setUserName((prev) => prev || display);
+      }
+    });
+    return unsubscribe;
+  }, [setUserName]);
+
+  const isAdmin = authReady && isAdminUser(firebaseUser);
+
+  const getAdminToken = useCallback(async () => {
+    if (!firebaseUser || !isAdminUser(firebaseUser)) return null;
+    return firebaseUser.getIdToken();
+  }, [firebaseUser]);
+
+  const getUserToken = useCallback(async () => {
+    if (!firebaseUser) return null;
+    return firebaseUser.getIdToken();
+  }, [firebaseUser]);
+
+  const handleLogin = useCallback(
+    (name: string) => {
+      setUserName(name);
+      appendAuditLog(
+        'Security',
+        'Operator session authorized',
+        `Signed in as ${name}`
+      );
+    },
+    [setUserName, appendAuditLog]
+  );
+
+  const handleGoogleLogin = useCallback(async () => {
+    const credential = await signInWithPopup(auth, googleProvider);
+    const user = credential.user;
+    const display =
+      user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
+    setUserName(display);
+    appendAuditLog(
+      'Security',
+      isAdminUser(user)
+        ? 'Verified Admin session authorized'
+        : 'Google account signed in',
+      user.email || display
+    );
+    void syncUserProfileToFirestore(user).catch(() => {
+      // Non-blocking profile sync; structured error already logged by handleFirestoreError
+    });
+  }, [setUserName, appendAuditLog]);
+
+  const handleLogout = useCallback(() => {
+    void signOut(auth);
+    setUserName('');
+    setActiveSection('dashboard');
+    setSelectedCourseId(null);
+  }, [setUserName]);
+
+  // Projects handlers
+  const handleAddProject = useCallback(
+    (data: Omit<ProjectItem, 'id' | 'milestones' | 'createdAt'>) => {
+      const next: ProjectItem = {
+        ...data,
+        id: createId(),
+        milestones: [],
+        createdAt: new Date().toISOString(),
+      };
+      setProjects((prev) => [next, ...prev]);
+      appendAuditLog('Core', `Created project: ${data.name}`, data.category);
+    },
+    [setProjects, appendAuditLog]
+  );
+
+  const handleUpdateProjectStatus = useCallback(
+    (id: string, status: ProjectStatus) => {
+      setProjects((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, status } : p))
+      );
+      appendAuditLog('Core', `Updated project status to ${status}`, id);
+    },
+    [setProjects, appendAuditLog]
+  );
+
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      appendAuditLog('Core', 'Deleted project', id);
+    },
+    [setProjects, appendAuditLog]
+  );
+
+  const handleAddMilestone = useCallback(
+    (projectId: string, title: string) => {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                milestones: [
+                  ...p.milestones,
+                  { id: createId(), title, done: false },
+                ],
+              }
+            : p
+        )
+      );
+    },
+    [setProjects]
+  );
+
+  const handleToggleMilestone = useCallback(
+    (projectId: string, milestoneId: string) => {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                milestones: p.milestones.map((m) =>
+                  m.id === milestoneId ? { ...m, done: !m.done } : m
+                ),
+              }
+            : p
+        )
+      );
+    },
+    [setProjects]
+  );
+
+  const handleDeleteMilestone = useCallback(
+    (projectId: string, milestoneId: string) => {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                milestones: p.milestones.filter((m) => m.id !== milestoneId),
+              }
+            : p
+        )
+      );
+    },
+    [setProjects]
+  );
+
+  // Accounts & Email handlers
+  const handleAddAccount = useCallback(
+    (data: Omit<AccountRecord, 'id' | 'createdAt'>) => {
+      const next: AccountRecord = {
+        ...data,
+        id: createId(),
+        createdAt: new Date().toISOString(),
+      };
+      setAccounts((prev) => [next, ...prev]);
+      appendAuditLog(
+        'Security',
+        `Registered account: ${data.service}`,
+        data.identifier
+      );
+    },
+    [setAccounts, appendAuditLog]
+  );
+
+  const handleToggleAccount2FA = useCallback(
+    (id: string) => {
+      setAccounts((prev) =>
+        prev.map((a) =>
+          a.id === id ? { ...a, twoFactorEnabled: !a.twoFactorEnabled } : a
+        )
+      );
+    },
+    [setAccounts]
+  );
+
+  const handleUpdateAccountTotp = useCallback(
+    (id: string, totpSecret: string) => {
+      setAccounts((prev) =>
+        prev.map((a) =>
+          a.id === id
+            ? {
+                ...a,
+                totpSecret: totpSecret || undefined,
+                twoFactorEnabled: totpSecret ? true : a.twoFactorEnabled,
+              }
+            : a
+        )
+      );
+      appendAuditLog(
+        'Security',
+        totpSecret ? 'Configured 2FA TOTP key' : 'Cleared 2FA TOTP key',
+        id
+      );
+    },
+    [setAccounts, appendAuditLog]
+  );
+
+  const handleDeleteAccount = useCallback(
+    (id: string) => {
+      setAccounts((prev) => prev.filter((a) => a.id !== id));
+      appendAuditLog('Security', 'Removed account record', id);
+    },
+    [setAccounts, appendAuditLog]
+  );
+
+  const handleSaveEmail = useCallback(
+    (to: string, subject: string, body: string, folder: EmailFolder) => {
+      const next: EmailRecord = {
+        id: createId(),
+        to,
+        subject,
+        body,
+        folder,
+        updatedAt: new Date().toISOString(),
+      };
+      setEmails((prev) => [next, ...prev]);
+      appendAuditLog('Core', `Email ${folder}: ${subject}`, `To: ${to}`);
+    },
+    [setEmails, appendAuditLog]
+  );
+
+  const handleDeleteEmail = useCallback(
+    (id: string) => {
+      setEmails((prev) => prev.filter((e) => e.id !== id));
+    },
+    [setEmails]
+  );
+
+  // Device Fleet handlers
+  const handleAddDevice = useCallback(
+    (deviceData: Omit<ManagedDevice, 'id' | 'createdAt'>) => {
+      const next: ManagedDevice = {
+        ...deviceData,
+        id: createId(),
+        createdAt: new Date().toISOString(),
+      };
+      setDevices((prev) => [next, ...prev]);
+      appendAuditLog(
+        'Core',
+        `Registered device: ${deviceData.name}`,
+        `${deviceData.kind} · ${deviceData.os}`
+      );
+    },
+    [setDevices, appendAuditLog]
+  );
+
+  const handleDeleteDevice = useCallback(
+    (id: string) => {
+      setDevices((prev) => prev.filter((d) => d.id !== id));
+      appendAuditLog('Core', 'Removed device from fleet', `Device ID ${id}`);
+    },
+    [setDevices, appendAuditLog]
+  );
+
+  // Connectors handlers
+  const handleAddConnector = useCallback(
+    (data: Omit<SystemConnector, 'id' | 'createdAt'>) => {
+      const next: SystemConnector = {
+        ...data,
+        id: createId(),
+        createdAt: new Date().toISOString(),
+      };
+      setConnectors((prev) => [next, ...prev]);
+      appendAuditLog('Core', `Added API connector: ${data.name}`, data.endpointUrl);
+    },
+    [setConnectors, appendAuditLog]
+  );
+
+  const handleDeleteConnector = useCallback(
+    (id: string) => {
+      setConnectors((prev) => prev.filter((c) => c.id !== id));
+      appendAuditLog('Core', 'Removed API connector', id);
+    },
+    [setConnectors, appendAuditLog]
+  );
+
+  const handleUpdateConnectorResult = useCallback(
+    (id: string, status: number, latencyMs: number) => {
+      setConnectors((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                lastStatus: status,
+                lastLatencyMs: latencyMs,
+                lastCheckedAt: new Date().toISOString(),
+              }
+            : c
+        )
+      );
+    },
+    [setConnectors]
+  );
+
+  // Automation Workflow handlers
+  const handleAddWorkflow = useCallback(
+    (
+      name: string,
+      description: string,
+      steps: WorkflowStep[],
+      trigger: WorkflowTrigger = 'manual',
+      intervalMinutes?: number
+    ) => {
+      const next: AutomationWorkflow = {
+        id: createId(),
+        name,
+        description,
+        steps,
+        trigger,
+        intervalMinutes,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkflows((prev) => [next, ...prev]);
+      appendAuditLog(
+        'Automation',
+        `Created workflow: ${name}`,
+        `${steps.length} steps · trigger: ${trigger}`
+      );
+    },
+    [setWorkflows, appendAuditLog]
+  );
+
+  const handleDeleteWorkflow = useCallback(
+    (id: string) => {
+      setWorkflows((prev) => prev.filter((w) => w.id !== id));
+      appendAuditLog('Automation', 'Deleted workflow', `Workflow ID ${id}`);
+    },
+    [setWorkflows, appendAuditLog]
+  );
+
+  const handleExecuteWorkflow = useCallback(
+    async (workflow: AutomationWorkflow) => {
+      const results: { stepLabel: string; ok: boolean; detail: string }[] = [];
+
+      for (const step of workflow.steps) {
+        if (step.actionType === 'create-task') {
+          const nextTask: TaskItem = {
+            id: createId(),
+            text: step.target,
+            completed: false,
+            createdAt: new Date().toISOString(),
+          };
+          setTasks((prev) => [nextTask, ...prev]);
+          results.push({
+            stepLabel: step.label,
+            ok: true,
+            detail: `Task added: "${step.target}"`,
+          });
+        } else if (step.actionType === 'create-note') {
+          const nextNote: QuickNote = {
+            id: createId(),
+            title: step.label || 'Automated Note',
+            text: step.target,
+            createdAt: new Date().toISOString(),
+          };
+          setNotes((prev) => [nextNote, ...prev]);
+          results.push({
+            stepLabel: step.label,
+            ok: true,
+            detail: `Saved note "${nextNote.title}".`,
+          });
+        } else if (step.actionType === 'trigger-notification') {
+          if (typeof Notification === 'undefined') {
+            results.push({
+              stepLabel: step.label,
+              ok: false,
+              detail: 'Desktop Notification API unavailable in this browser.',
+            });
+          } else {
+            let perm = Notification.permission;
+            if (perm === 'default') {
+              perm = await Notification.requestPermission();
+            }
+            if (perm === 'granted') {
+              new Notification(`CTRL · ${workflow.name}`, {
+                body: step.target,
+              });
+              results.push({
+                stepLabel: step.label,
+                ok: true,
+                detail: 'Desktop notification sent.',
+              });
+            } else {
+              results.push({
+                stepLabel: step.label,
+                ok: false,
+                detail: 'Browser notification permission denied.',
+              });
+            }
+          }
+        } else if (step.actionType === 'copy-text') {
+          try {
+            await navigator.clipboard.writeText(step.target);
+            results.push({
+              stepLabel: step.label,
+              ok: true,
+              detail: 'Copied to system clipboard.',
+            });
+          } catch {
+            results.push({
+              stepLabel: step.label,
+              ok: false,
+              detail: 'Clipboard permission denied in browser.',
+            });
+          }
+        } else if (step.actionType === 'open-url') {
+          if (/^https?:\/\//i.test(step.target)) {
+            setInAppTarget({
+              title: step.label || 'Workflow Output',
+              url: step.target,
+              category: 'Automation Step',
+              description: `Executed inside workflow: ${workflow.name}`,
+            });
+            results.push({
+              stepLabel: step.label,
+              ok: true,
+              detail: `Opened ${step.target} inside CTRL`,
+            });
+          } else {
+            results.push({
+              stepLabel: step.label,
+              ok: false,
+              detail: 'Skipped invalid URL (must start with http/https).',
+            });
+          }
+        } else if (step.actionType === 'http-webhook') {
+          try {
+            const parsed = new URL(step.target);
+            const isLocal =
+              parsed.hostname === '127.0.0.1' ||
+              parsed.hostname === 'localhost';
+            if (isLocal) {
+              const res = await fetch(step.target, { method: 'GET' });
+              results.push({
+                stepLabel: step.label,
+                ok: res.ok,
+                detail: `Local endpoint responded HTTP ${res.status}`,
+              });
+            } else {
+              const token = await getUserToken();
+              if (!token) {
+                results.push({
+                  stepLabel: step.label,
+                  ok: false,
+                  detail: 'Sign in with Google to run server HTTPS webhook probes.',
+                });
+              } else {
+                const res = await fetch('/api/connectors/probe', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ url: step.target, method: 'GET' }),
+                });
+                const data = (await res.json()) as {
+                  ok?: boolean;
+                  status?: number;
+                  latencyMs?: number;
+                  error?: string;
+                };
+                results.push({
+                  stepLabel: step.label,
+                  ok: Boolean(data.ok),
+                  detail: data.error
+                    ? data.error
+                    : `HTTPS probe HTTP ${data.status} (${data.latencyMs}ms)`,
+                });
+              }
+            }
+          } catch {
+            results.push({
+              stepLabel: step.label,
+              ok: false,
+              detail: 'Invalid or unreachable webhook URL.',
+            });
+          }
+        } else if (step.actionType === 'ping-device') {
+          const targetDevice = devices.find((d) => d.id === step.target);
+          if (!targetDevice || !targetDevice.agentUrl) {
+            results.push({
+              stepLabel: step.label,
+              ok: false,
+              detail: 'Target device or Agent URL not configured.',
+            });
+          } else {
+            try {
+              const res = await fetch(`${targetDevice.agentUrl}/health`, {
+                headers: targetDevice.authToken
+                  ? { Authorization: `Bearer ${targetDevice.authToken}` }
+                  : undefined,
+              });
+              results.push({
+                stepLabel: step.label,
+                ok: res.ok,
+                detail: res.ok
+                  ? `${targetDevice.name} responded HTTP ${res.status}`
+                  : `${targetDevice.name} returned HTTP ${res.status}`,
+              });
+            } catch {
+              results.push({
+                stepLabel: step.label,
+                ok: false,
+                detail: `${targetDevice.name} unreachable from browser.`,
+              });
+            }
+          }
+        }
+      }
+
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflow.id
+            ? { ...w, lastRunAt: new Date().toISOString() }
+            : w
+        )
+      );
+
+      const allOk = results.every((r) => r.ok);
+      appendAuditLog(
+        'Automation',
+        `Executed workflow: ${workflow.name}`,
+        `${results.filter((r) => r.ok).length}/${results.length} steps succeeded`,
+        allOk ? 'Verified' : 'Warning'
+      );
+
+      return results;
+    },
+    [devices, getUserToken, setNotes, setTasks, setWorkflows, appendAuditLog]
+  );
+
+  // Real workflow scheduler (on-login & interval triggers)
+  const workflowsRef = useRef(workflows);
+  workflowsRef.current = workflows;
+  const executeRef = useRef(handleExecuteWorkflow);
+  executeRef.current = handleExecuteWorkflow;
+  const onLoginRanRef = useRef(false);
+
+  useEffect(() => {
+    if (!userName && !firebaseUser) {
+      onLoginRanRef.current = false;
+      return;
+    }
+    if (!onLoginRanRef.current) {
+      onLoginRanRef.current = true;
+      const loginFlows = workflowsRef.current.filter(
+        (w) => w.trigger === 'on-login'
+      );
+      for (const wf of loginFlows) {
+        void executeRef.current(wf);
+      }
+    }
+  }, [userName, firebaseUser]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      for (const wf of workflowsRef.current) {
+        if (wf.trigger !== 'interval') continue;
+        const intervalMs = (wf.intervalMinutes || 15) * 60 * 1000;
+        const lastMs = wf.lastRunAt ? Date.parse(wf.lastRunAt) : 0;
+        if (!lastMs || now - lastMs >= intervalMs) {
+          void executeRef.current(wf);
+        }
+      }
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Course handlers
+  const handleToggleCourseComplete = useCallback(
+    (moduleId: string) => {
+      setCompletedModuleIds((prev) => {
+        const removing = prev.includes(moduleId);
+        appendAuditLog(
+          'Security',
+          removing ? 'Reopened defense module' : 'Completed defense module',
+          moduleId
+        );
+        return removing
+          ? prev.filter((id) => id !== moduleId)
+          : [...prev, moduleId];
+      });
+    },
+    [setCompletedModuleIds, appendAuditLog]
+  );
+
+  // Tasks handlers
+  const handleAddTask = useCallback(
+    (text: string) => {
+      const next: TaskItem = {
+        id: createId(),
+        text,
+        completed: false,
+        createdAt: new Date().toISOString(),
+      };
+      setTasks((prev) => [next, ...prev]);
+      appendAuditLog('Core', 'Added task', text);
+    },
+    [setTasks, appendAuditLog]
+  );
+
+  const handleToggleTask = useCallback(
+    (id: string) => {
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === id ? { ...task, completed: !task.completed } : task
+        )
+      );
+    },
+    [setTasks]
+  );
+
+  const handleDeleteTask = useCallback(
+    (id: string) => {
+      setTasks((prev) => prev.filter((task) => task.id !== id));
+    },
+    [setTasks]
+  );
+
+  // Quick Notes handlers
+  const handleAddNote = useCallback(
+    (title: string, text: string) => {
+      const next: QuickNote = {
+        id: createId(),
+        title,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      setNotes((prev) => [next, ...prev]);
+      appendAuditLog('Intelligence', `Saved note: ${title}`, text);
+    },
+    [setNotes, appendAuditLog]
+  );
+
+  const handleDeleteNote = useCallback(
+    (id: string) => {
+      setNotes((prev) => prev.filter((note) => note.id !== id));
+    },
+    [setNotes]
+  );
+
+  // Vault handlers
+  const handleAddVaultItem = useCallback(
+    (
+      title: string,
+      category: VaultCategory,
+      text: string,
+      cryptoMeta?: { encrypted: boolean; iv: string; salt: string }
+    ) => {
+      const next: VaultItem = {
+        id: createId(),
+        title,
+        category,
+        text,
+        ...(cryptoMeta
+          ? {
+              encrypted: cryptoMeta.encrypted,
+              iv: cryptoMeta.iv,
+              salt: cryptoMeta.salt,
+            }
+          : {}),
+        createdAt: new Date().toISOString(),
+      };
+      setVaultItems((prev) => [next, ...prev]);
+      appendAuditLog(
+        'Security',
+        cryptoMeta?.encrypted
+          ? `Stored AES-256-GCM Vault entry (${category})`
+          : `Stored Vault entry (${category})`,
+        title
+      );
+    },
+    [setVaultItems, appendAuditLog]
+  );
+
+  const handleDeleteVaultItem = useCallback(
+    (id: string) => {
+      setVaultItems((prev) => prev.filter((item) => item.id !== id));
+      appendAuditLog('Security', 'Removed Vault entry', `Item ID ${id}`);
+    },
+    [setVaultItems, appendAuditLog]
+  );
+
+  // Backup Export / Import handlers
+  const handleExportBackup = useCallback(() => {
+    const json = buildWorkspaceBackup({
+      tasks,
+      notes,
+      projects,
+      accounts,
+      vaultItems,
+      workflows,
+      devices,
+      connectors,
+    });
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ctrl-workspace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    appendAuditLog('Monitoring', 'Exported workspace backup JSON', 'Full snapshot');
+  }, [
+    tasks,
+    notes,
+    projects,
+    accounts,
+    vaultItems,
+    workflows,
+    devices,
+    connectors,
+    appendAuditLog,
+  ]);
+
+  const handleImportBackup = useCallback(
+    (rawJson: string): { ok: boolean; message: string } => {
+      const parsed = parseWorkspaceBackup(rawJson);
+      if (!parsed) {
+        return { ok: false, message: 'Invalid CTRL backup JSON file.' };
+      }
+      if (parsed.tasks) setTasks(parsed.tasks);
+      if (parsed.notes) setNotes(parsed.notes);
+      if (parsed.projects) setProjects(parsed.projects);
+      if (parsed.accounts) setAccounts(parsed.accounts);
+      if (parsed.vaultItems) setVaultItems(parsed.vaultItems);
+      if (parsed.workflows) setWorkflows(parsed.workflows);
+      if (parsed.devices) setDevices(parsed.devices);
+      if (parsed.connectors) setConnectors(parsed.connectors);
+      appendAuditLog('Monitoring', 'Restored workspace from JSON backup', 'Verified restore');
+      return { ok: true, message: 'Workspace backup restored cleanly.' };
+    },
+    [
+      setTasks,
+      setNotes,
+      setProjects,
+      setAccounts,
+      setVaultItems,
+      setWorkflows,
+      setDevices,
+      setConnectors,
+      appendAuditLog,
+    ]
+  );
+
+  // Local CTRL Intelligence Plan Execution
+  const handleExecuteInstruction = useCallback(
+    (plan: CtrlExecutionPlan) => {
+      switch (plan.actionKind) {
+        case 'open-url':
+          if (plan.payload.url) {
+            setInAppTarget({
+              title: plan.payload.title || 'CTRL Output',
+              url: plan.payload.url,
+              category: 'Command Output',
+              description: `Instruction: ${plan.instruction}`,
+            });
+            appendAuditLog('Core', plan.objective, plan.payload.url);
+            return `Executed: Opened ${plan.payload.title || plan.payload.url} inside CTRL.`;
+          }
+          return 'No URL provided.';
+        case 'security-scan':
+          setActiveSection('security');
+          appendAuditLog(
+            'Security',
+            plan.objective,
+            'Opened Security Hub for real-time hygiene audit'
+          );
+          return 'Executed: Opened Security Hub & Threat Lab for posture audit.';
+        case 'health-check':
+          setActiveSection('monitoring');
+          appendAuditLog(
+            'Monitoring',
+            plan.objective,
+            'Opened Monitoring & Data Intelligence'
+          );
+          return 'Executed: Opened Monitoring & Data Intelligence dashboard.';
+        case 'create-vault':
+          handleAddVaultItem(
+            plan.payload.title || 'Vault Entry',
+            plan.payload.vaultCategory || 'Note',
+            plan.payload.text || plan.instruction
+          );
+          setActiveSection('security');
+          return `Executed: Stored "${plan.payload.title}" in Cyber Vault.`;
+        case 'create-project':
+          handleAddProject({
+            name: plan.payload.title || 'New CTRL Project',
+            category: 'General',
+            status: 'Active',
+            deadline: '',
+            url: '',
+            description: `Created via CTRL Instruction: "${plan.instruction}"`,
+          });
+          setActiveSection('projects');
+          return `Executed: Created project "${plan.payload.title}" and opened Projects.`;
+        case 'create-account':
+          handleAddAccount({
+            service: plan.payload.title || 'Platform Account',
+            category: 'Work',
+            identifier: plan.payload.text || userName,
+            secret: '',
+            loginUrl: '',
+            twoFactorEnabled: true,
+            notes: 'Created via CTRL Instruction',
+          });
+          setActiveSection('comms');
+          return `Executed: Added account "${plan.payload.title}" in Accounts & Email.`;
+        case 'draft-email':
+          setEmailDraftSeed({
+            to: plan.payload.to || '',
+            subject: plan.payload.subject || 'CTRL Follow-Up',
+          });
+          setActiveSection('comms');
+          appendAuditLog(
+            'Intelligence',
+            plan.objective,
+            plan.payload.to || plan.payload.subject || ''
+          );
+          return `Executed: Prepared email draft in Accounts & Email.`;
+        case 'create-task':
+          handleAddTask(plan.payload.text || plan.instruction);
+          return `Executed: Added task "${plan.payload.text}" to Today's Tasks.`;
+        case 'create-note':
+          handleAddNote(
+            plan.payload.title || 'CTRL Note',
+            plan.payload.text || plan.instruction
+          );
+          return `Executed: Saved note to Quick Notes.`;
+        case 'navigate':
+          if (plan.payload.section) {
+            setActiveSection(plan.payload.section);
+            appendAuditLog('Intelligence', plan.objective, plan.instruction);
+            return `Executed: Opened ${plan.payload.section}.`;
+          }
+          return 'Navigation target missing.';
+        default:
+          handleAddNote('CTRL Directive', plan.payload.text || plan.instruction);
+          return `Executed: Recorded directive "${plan.payload.text}" in Quick Notes & Monitoring.`;
+      }
+    },
+    [
+      appendAuditLog,
+      handleAddVaultItem,
+      handleAddProject,
+      handleAddAccount,
+      handleAddTask,
+      handleAddNote,
+      userName,
+    ]
+  );
+
+  const analytics = useMemo(
+    () =>
+      computeWorkspaceAnalytics({
+        tasks,
+        projects,
+        accounts,
+        vaultItems,
+        devices,
+        workflows,
+        logs: auditLogs,
+      }),
+    [tasks, projects, accounts, vaultItems, devices, workflows, auditLogs]
+  );
+
+  const workspaceContext: MindWorkspaceContext = useMemo(
+    () => ({
+      operatorName: userName || firebaseUser?.displayName || 'Operator',
+      isAdmin,
+      tasksTotal: tasks.length,
+      tasksCompleted: tasks.filter((t) => t.completed).length,
+      notesCount: notes.length,
+      projectsCount: projects.length,
+      accountsCount: accounts.length,
+      emailsCount: emails.length,
+      vaultCount: vaultItems.length,
+      encryptedVaultCount: vaultItems.filter((v) => v.encrypted).length,
+      devicesCount: devices.length,
+      workflowsCount: workflows.length,
+      connectorsCount: connectors.length,
+      analytics,
+    }),
+    [
+      userName,
+      firebaseUser,
+      isAdmin,
+      tasks,
+      notes.length,
+      projects.length,
+      accounts.length,
+      emails.length,
+      vaultItems,
+      devices.length,
+      workflows.length,
+      connectors.length,
+      analytics,
+    ]
+  );
+
+  const handleLearnMindCandidate = useCallback(
+    async (candidate: {
+      topic: string;
+      insightText: string;
+      concepts: string[];
+      qualityReason: string;
+    }): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/mind/learn-candidate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...candidate,
+            authorLabel: userName || firebaseUser?.email || 'Operator',
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean };
+        return Boolean(res.ok && data.ok);
+      } catch {
+        return false;
+      }
+    },
+    [userName, firebaseUser]
+  );
+
+  const searchCandidates: TopSearchCandidate[] = useMemo(() => {
+    const items: TopSearchCandidate[] = [];
+
+    for (const nav of NAV_ITEMS) {
+      items.push({
+        id: `nav-${nav.id}`,
+        label: nav.label,
+        category: 'Section',
+        sublabel: `Open ${nav.label} workspace`,
+        targetSection: nav.id,
+      });
+    }
+
+    for (const [key, url] of Object.entries(SEARCH_SHORTCUTS)) {
+      items.push({
+        id: `shortcut-${key}`,
+        label: key,
+        category: 'Connector',
+        sublabel: url,
+        externalUrl: url,
+      });
+    }
+
+    for (const c of connectors) {
+      items.push({
+        id: `conn-${c.id}`,
+        label: c.name,
+        category: 'Connector',
+        sublabel: c.endpointUrl,
+        targetSection: 'systems',
+      });
+    }
+
+    for (const p of projects) {
+      items.push({
+        id: `proj-${p.id}`,
+        label: p.name,
+        category: 'Project',
+        sublabel: `${p.category} · ${p.status}`,
+        targetSection: 'projects',
+      });
+    }
+
+    for (const a of accounts) {
+      items.push({
+        id: `acc-${a.id}`,
+        label: a.service,
+        category: 'Account',
+        sublabel: `${a.category} · ${a.identifier}`,
+        targetSection: 'comms',
+      });
+    }
+
+    for (const t of tasks) {
+      items.push({
+        id: `task-${t.id}`,
+        label: t.text,
+        category: 'Task',
+        sublabel: t.completed ? 'Completed task' : 'Pending task',
+        targetSection: 'dashboard',
+      });
+    }
+
+    for (const n of notes) {
+      items.push({
+        id: `note-${n.id}`,
+        label: n.title,
+        category: 'Note',
+        sublabel: n.text.slice(0, 72),
+        targetSection: 'dashboard',
+      });
+    }
+
+    for (const v of vaultItems) {
+      items.push({
+        id: `vault-${v.id}`,
+        label: v.title,
+        category: 'Vault',
+        sublabel: `${v.category}${v.encrypted ? ' · AES-256 Encrypted' : ''}`,
+        targetSection: 'security',
+      });
+    }
+
+    for (const d of devices) {
+      items.push({
+        id: `dev-${d.id}`,
+        label: d.name,
+        category: 'Device',
+        sublabel: `${d.kind} · ${d.os}`,
+        targetSection: 'systems',
+      });
+    }
+
+    for (const w of workflows) {
+      items.push({
+        id: `wf-${w.id}`,
+        label: w.name,
+        category: 'Workflow',
+        sublabel: `${w.steps.length} steps · ${w.trigger}`,
+        targetSection: 'automation',
+      });
+    }
+
+    for (const skill of activeMindSkills) {
+      items.push({
+        id: `mind-${skill.id}`,
+        label: skill.conceptTitle,
+        category: 'CTRL Mind',
+        sublabel: `${skill.domain} · ${skill.conceptTags.slice(0, 3).join(', ')}`,
+        targetSection: 'mind',
+      });
+    }
+
+    return items;
+  }, [
+    connectors,
+    projects,
+    accounts,
+    tasks,
+    notes,
+    vaultItems,
+    devices,
+    workflows,
+    activeMindSkills,
+  ]);
+
+  const handleSelectSearchCandidate = useCallback(
+    (candidate: TopSearchCandidate) => {
+      if (candidate.externalUrl) {
+        setInAppTarget({
+          title: candidate.label,
+          url: candidate.externalUrl,
+          category: candidate.category,
+          description: candidate.sublabel,
+        });
+        appendAuditLog(
+          'Core',
+          `Opened ${candidate.label} inside CTRL`,
+          candidate.externalUrl
+        );
+        return;
+      }
+
+      if (candidate.targetSection) {
+        if (candidate.category === 'CTRL Mind') {
+          setIncomingMindPrompt(candidate.label);
+        }
+        setActiveSection(candidate.targetSection);
+        if (candidate.targetSection !== 'security') {
+          setSelectedCourseId(null);
+        }
+        appendAuditLog(
+          'Intelligence',
+          `Search opened ${candidate.label}`,
+          `${candidate.category} -> ${candidate.targetSection}`
+        );
+      }
+    },
+    [appendAuditLog]
+  );
+
+  const handleCommandSearch = useCallback(
+    (rawQuery: string) => {
+      const trimmed = rawQuery.trim();
+      if (!trimmed) return;
+      const normalized = trimmed.toLowerCase();
+
+      if (SEARCH_SHORTCUTS[normalized]) {
+        setInAppTarget({
+          title: normalized.toUpperCase(),
+          url: SEARCH_SHORTCUTS[normalized],
+          category: 'Connector Shortcut',
+          description: 'Opened inside CTRL workspace viewer',
+        });
+        appendAuditLog(
+          'Core',
+          `Opened ${normalized} inside CTRL`,
+          SEARCH_SHORTCUTS[normalized]
+        );
+        return;
+      }
+
+      if (SECTION_COMMANDS[normalized]) {
+        setActiveSection(SECTION_COMMANDS[normalized]);
+        if (SECTION_COMMANDS[normalized] !== 'security') {
+          setSelectedCourseId(null);
+        }
+        appendAuditLog(
+          'Intelligence',
+          `Navigated to ${SECTION_COMMANDS[normalized]}`,
+          `Command bar input: "${trimmed}"`
+        );
+        return;
+      }
+
+      const plan = analyzeCtrlInstruction(
+        trimmed,
+        userName || firebaseUser?.displayName || 'Operator'
+      );
+
+      if (plan.actionKind !== 'log-note') {
+        const report = handleExecuteInstruction(plan);
+        setAlertMessage(report);
+        return;
+      }
+
+      setIncomingMindPrompt(trimmed);
+      setActiveSection('mind');
+      appendAuditLog(
+        'Intelligence',
+        'Routed search query to CTRL Mind',
+        trimmed
+      );
+    },
+    [
+      appendAuditLog,
+      firebaseUser,
+      handleExecuteInstruction,
+      userName,
+    ]
+  );
+
+  const handleExecuteMindAction = useCallback(
+    (actionType: MindActionType, actionTarget?: string): string => {
+      switch (actionType) {
+        case 'navigate': {
+          const target = (actionTarget as NavSection | undefined) || 'dashboard';
+          setActiveSection(target);
+          appendAuditLog('Intelligence', `CTRL Mind opened ${target}`, target);
+          return `Opened ${target}.`;
+        }
+        case 'run-audit':
+          setActiveSection('security');
+          appendAuditLog(
+            'Security',
+            'CTRL Mind launched security audit',
+            'Opened Security Hub'
+          );
+          return 'Opened Security Hub.';
+        case 'create-task': {
+          const text = (actionTarget || 'Review CTRL workspace').trim();
+          handleAddTask(text);
+          return `Added task "${text}" to Command Center.`;
+        }
+        case 'create-note': {
+          const text = (actionTarget || 'CTRL Mind Insight').trim();
+          handleAddNote('CTRL Mind Note', text);
+          return 'Saved note to Quick Notes.';
+        }
+        case 'create-project': {
+          const title = (actionTarget || 'CTRL Mind Project').trim();
+          handleAddProject({
+            name: title,
+            category: 'General',
+            status: 'Active',
+            deadline: '',
+            url: '',
+            description: 'Initialized via CTRL Mind',
+          });
+          setActiveSection('projects');
+          return `Created project "${title}" and opened Projects.`;
+        }
+        default:
+          return 'No workspace action required.';
+      }
+    },
+    [appendAuditLog, handleAddTask, handleAddNote, handleAddProject]
+  );
+
+  // Silent debounced workspace sync so all account records and dates stay up to date
+  useEffect(() => {
+    if (!userName && !firebaseUser) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      try {
+        const token = firebaseUser ? await getUserToken() : null;
+        if (cancelled) return;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        await fetch('/api/account/sync', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            sessionKey,
+            displayName:
+              userName ||
+              firebaseUser?.displayName ||
+              firebaseUser?.email?.split('@')[0] ||
+              'Operator',
+            providerId:
+              firebaseUser?.providerData?.[0]?.providerId ||
+              (firebaseUser ? 'google.com' : 'operator-session'),
+            platform:
+              typeof navigator !== 'undefined'
+                ? navigator.platform || 'Web Client'
+                : 'Web Client',
+            accountCreatedAt: firebaseUser?.metadata?.creationTime,
+            lastLoginAt: firebaseUser?.metadata?.lastSignInTime,
+            workspace: {
+              tasks,
+              notes,
+              projects,
+              accounts: accounts.map(({ secret, ...rest }) => ({
+                ...rest,
+                hasSecret: Boolean(secret),
+              })),
+              emails,
+              vaultItems: vaultItems.map(
+                ({ id, title, category, encrypted, createdAt }) => ({
+                  id,
+                  title,
+                  category,
+                  encrypted: Boolean(encrypted),
+                  createdAt,
+                })
+              ),
+              devices,
+              workflows,
+              connectors,
+              auditLogs,
+              completedModuleIds,
+            },
+          }),
+        });
+      } catch {
+        // Silent background sync
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    userName,
+    firebaseUser,
+    sessionKey,
+    getUserToken,
+    tasks,
+    notes,
+    projects,
+    accounts,
+    emails,
+    vaultItems,
+    devices,
+    workflows,
+    connectors,
+    auditLogs,
+    completedModuleIds,
+  ]);
+
+  // Cross-Device Cloud Sync (Firestore hydration on verified Google login + debounced cloud save)
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      cloudHydratedUidRef.current = null;
+      return;
+    }
+    if (cloudHydratedUidRef.current === firebaseUser.uid) return;
+
+    let cancelled = false;
+    void loadWorkspaceFromFirestore(firebaseUser)
+      .then((cloud) => {
+        if (cancelled) return;
+        if (cloud) {
+          setTasks(cloud.tasks as TaskItem[]);
+          setNotes(cloud.notes as QuickNote[]);
+          setProjects(cloud.projects as ProjectItem[]);
+          setAccounts(cloud.accounts as AccountRecord[]);
+          setEmails(cloud.emails as EmailRecord[]);
+          setVaultItems(cloud.vaultItems as VaultItem[]);
+          setDevices(cloud.devices as ManagedDevice[]);
+          setWorkflows(cloud.workflows as AutomationWorkflow[]);
+          setConnectors(cloud.connectors as SystemConnector[]);
+          setCompletedModuleIds(cloud.completedModuleIds);
+        }
+        cloudHydratedUidRef.current = firebaseUser.uid;
+      })
+      .catch(() => {
+        cloudHydratedUidRef.current = firebaseUser.uid;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    firebaseUser,
+    setTasks,
+    setNotes,
+    setProjects,
+    setAccounts,
+    setEmails,
+    setVaultItems,
+    setDevices,
+    setWorkflows,
+    setConnectors,
+    setCompletedModuleIds,
+  ]);
+
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      !firebaseUser.emailVerified ||
+      cloudHydratedUidRef.current !== firebaseUser.uid
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      void saveWorkspaceToFirestore(firebaseUser, {
+        tasks,
+        notes,
+        projects,
+        accounts,
+        emails,
+        vaultItems,
+        devices,
+        workflows,
+        connectors,
+        completedModuleIds,
+      }).catch(() => {
+        // Non-blocking background cloud save
+      });
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    firebaseUser,
+    tasks,
+    notes,
+    projects,
+    accounts,
+    emails,
+    vaultItems,
+    devices,
+    workflows,
+    connectors,
+    completedModuleIds,
+  ]);
+
+  // Real-Time Workspace WebSocket (Instant CTRL Mail & Background Schedule notifications)
+  useEffect(() => {
+    if (!userName && !firebaseUser) return;
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+
+    const connectWs = async () => {
+      if (cancelled || typeof window === 'undefined') return;
+      const token = firebaseUser ? await getUserToken() : null;
+      if (cancelled) return;
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      ws.addEventListener('open', () => {
+        ws?.send(
+          JSON.stringify({
+            type: 'workspace-auth',
+            token: token || undefined,
+            sessionKey,
+          })
+        );
+      });
+
+      ws.addEventListener('message', (event) => {
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string;
+            message?: { fromName?: string; fromAddress?: string; subject?: string };
+            name?: string;
+            actionType?: string;
+            target?: string;
+            summary?: string;
+            entry?: { ok?: boolean; detail?: string };
+          };
+
+          if (msg.type === 'mail:received' && msg.message) {
+            setMailRefreshNonce((n) => n + 1);
+            const sender =
+              msg.message.fromName || msg.message.fromAddress || 'CTRL Mail';
+            const subj = msg.message.subject || 'New Message';
+            setAlertMessage(`New CTRL Mail from ${sender}: "${subj}"`);
+            appendAuditLog('Core', `CTRL Mail received from ${sender}`, subj);
+          } else if (msg.type === 'scheduler:run' && msg.name) {
+            setScheduleRefreshNonce((n) => n + 1);
+            appendAuditLog(
+              'Automation',
+              `24/7 Schedule: ${msg.name}`,
+              msg.entry?.detail || 'Executed',
+              msg.entry?.ok === false ? 'Warning' : 'Verified'
+            );
+            if (msg.actionType === 'create-task' && msg.target) {
+              setTasks((prev) => [
+                {
+                  id: createId(),
+                  text: msg.target!,
+                  completed: false,
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+            } else if (msg.actionType === 'create-note' && msg.target) {
+              setNotes((prev) => [
+                {
+                  id: createId(),
+                  title: msg.name || 'Scheduled Note',
+                  text: msg.target!,
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+            } else if (msg.actionType === 'ctrl-alert' && msg.target) {
+              setAlertMessage(`Schedule "${msg.name}": ${msg.target}`);
+            }
+          } else if (msg.type === 'webhook:triggered' && msg.name) {
+            setScheduleRefreshNonce((n) => n + 1);
+            const summary = msg.summary || `Inbound event received by "${msg.name}"`;
+            appendAuditLog('Automation', `Webhook: ${msg.name}`, summary, 'Verified');
+            if (msg.actionType === 'create-task') {
+              setTasks((prev) => [
+                {
+                  id: createId(),
+                  text: `[${msg.name}] ${summary}`,
+                  completed: false,
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+            } else if (msg.actionType === 'create-note') {
+              setNotes((prev) => [
+                {
+                  id: createId(),
+                  title: `Webhook: ${msg.name}`,
+                  text: summary,
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+            } else {
+              setAlertMessage(`Webhook "${msg.name}": ${summary}`);
+            }
+          }
+        } catch {
+          // Ignore malformed WS message
+        }
+      });
+
+      ws.addEventListener('close', () => {
+        if (!cancelled) {
+          reconnectTimer = window.setTimeout(() => {
+            void connectWs();
+          }, 3000);
+        }
+      });
+    };
+
+    void connectWs();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (ws && ws.readyState <= WebSocket.OPEN) {
+        ws.close();
+      }
+    };
+  }, [
+    userName,
+    firebaseUser,
+    sessionKey,
+    getUserToken,
+    appendAuditLog,
+    setTasks,
+    setNotes,
+  ]);
+
+  const visibleNavItems = useMemo(
+    () =>
+      isAdmin
+        ? [
+            ...NAV_ITEMS,
+            {
+              id: 'admin-accounts' as NavSection,
+              label: 'Accounts Directory',
+              icon: <Users className="h-4 w-4" aria-hidden="true" />,
+            },
+          ]
+        : NAV_ITEMS,
+    [isAdmin]
+  );
+
+  if (enrollToken) {
+    return (
+      <EnrollDeviceView
+        token={enrollToken}
+        onExitEnroll={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+          setEnrollToken(null);
+        }}
+      />
+    );
+  }
+
+  if (!userName && !firebaseUser) {
+    return (
+      <LoginModal onLogin={handleLogin} onGoogleLogin={handleGoogleLogin} />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#050B14] text-slate-100 flex flex-col">
+      {/* Subtle Ambient Background Mesh */}
+      <div
+        className="pointer-events-none fixed inset-0 overflow-hidden"
+        aria-hidden="true"
+      >
+        <div className="absolute -top-40 left-1/4 h-[420px] w-[420px] rounded-full bg-[#00E5FF]/[0.05] blur-[140px]" />
+        <div className="absolute top-1/3 -right-24 h-[460px] w-[460px] rounded-full bg-[#7B61FF]/[0.06] blur-[160px]" />
+      </div>
+
+      {/* Top Bar */}
+      <TopBar
+        userName={userName || firebaseUser?.displayName || 'Operator'}
+        userEmail={firebaseUser?.email || null}
+        isAdmin={isAdmin}
+        searchCandidates={searchCandidates}
+        onCommandSearch={handleCommandSearch}
+        onSelectSearchCandidate={handleSelectSearchCandidate}
+        onGoogleLogin={handleGoogleLogin}
+        onLogout={handleLogout}
+        onLogoClick={() => {
+          setActiveSection('dashboard');
+          setSelectedCourseId(null);
+        }}
+      />
+
+      {/* Mobile Navigation Strip */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden relative z-10 border-b border-white/8 bg-[#050B14]/70 px-4 py-2.5 overflow-x-auto"
+      >
+        <div className="flex items-center gap-2 min-w-max">
+          {visibleNavItems.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  if (item.id !== 'security') setSelectedCourseId(null);
+                }}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#00E5FF]/20 to-[#7B61FF]/20 text-[#00E5FF] border border-[#00E5FF]/35'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Workspace Body */}
+      <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 gap-8 px-4 sm:px-6 py-6 sm:py-8">
+        {/* Desktop Sidebar */}
+        <aside
+          aria-label="Primary navigation"
+          className="hidden md:flex w-60 shrink-0 flex-col justify-between"
+        >
+          <div className="sticky top-24 space-y-6">
+            <nav className="ctrl-glass rounded-2xl p-2.5 space-y-1">
+              {visibleNavItems.map((item) => {
+                const isActive = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveSection(item.id);
+                      if (item.id !== 'security') setSelectedCourseId(null);
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-gradient-to-r from-[#00E5FF]/15 to-[#7B61FF]/15 text-[#00E5FF] border border-[#00E5FF]/30'
+                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-white border border-transparent'
+                    }`}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="ctrl-glass rounded-2xl p-4 space-y-3">
+              <div>
+                <p className="text-xs text-slate-400">
+                  {isAdmin ? 'Verified Admin' : 'Authorized Operator'}
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-white truncate">
+                  {userName || firebaseUser?.displayName || 'Operator'}
+                </p>
+                {firebaseUser?.email && (
+                  <p className="mt-0.5 text-xs text-[#00E5FF] font-mono truncate">
+                    {firebaseUser.email}
+                  </p>
+                )}
+                <p className="mt-1 text-xs text-slate-400 tabular-nums">
+                  {projects.length} projects · {accounts.length} accounts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 cursor-pointer whitespace-nowrap"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Content Viewport */}
+        <main className="min-w-0 flex-1">
+          {activeSection === 'dashboard' && (
+            <CommandCenter
+              userName={userName}
+              tasks={tasks}
+              notes={notes}
+              alerts={analytics.alerts}
+              mindSkills={activeMindSkills}
+              workspace={workspaceContext}
+              projectsCount={projects.length}
+              accountsCount={accounts.length}
+              emailsCount={emails.length}
+              devicesCount={devices.length}
+              workflowsCount={workflows.length}
+              onNavigate={setActiveSection}
+              onExecuteInstruction={handleExecuteInstruction}
+              onExecuteMindAction={handleExecuteMindAction}
+              onLearnMindCandidate={handleLearnMindCandidate}
+              onAddTask={handleAddTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onAddNote={handleAddNote}
+              onDeleteNote={handleDeleteNote}
+            />
+          )}
+
+          {activeSection === 'mind' && (
+            <CtrlMindPage
+              workspace={workspaceContext}
+              isAdmin={isAdmin}
+              getAdminToken={getAdminToken}
+              incomingPrompt={incomingMindPrompt}
+              onClearIncomingPrompt={() => setIncomingMindPrompt(null)}
+              onSkillsChanged={() => void refreshMindSkills()}
+              onExecuteMindAction={handleExecuteMindAction}
+              onAuditEvent={(action, detail) =>
+                appendAuditLog('Intelligence', action, detail)
+              }
+            />
+          )}
+
+          {activeSection === 'projects' && (
+            <ProjectsPage
+              projects={projects}
+              onAddProject={handleAddProject}
+              onUpdateStatus={handleUpdateProjectStatus}
+              onDeleteProject={handleDeleteProject}
+              onAddMilestone={handleAddMilestone}
+              onToggleMilestone={handleToggleMilestone}
+              onDeleteMilestone={handleDeleteMilestone}
+              onOpenInApp={setInAppTarget}
+            />
+          )}
+
+          {activeSection === 'comms' && (
+            <AccountsEmailPage
+              operatorName={userName || firebaseUser?.displayName || 'Operator'}
+              sessionKey={sessionKey}
+              getUserToken={getUserToken}
+              accounts={accounts}
+              emails={emails}
+              mailRefreshNonce={mailRefreshNonce}
+              draftSeed={emailDraftSeed}
+              onClearDraftSeed={() => setEmailDraftSeed(null)}
+              onAddAccount={handleAddAccount}
+              onToggleAccount2FA={handleToggleAccount2FA}
+              onUpdateAccountTotp={handleUpdateAccountTotp}
+              onDeleteAccount={handleDeleteAccount}
+              onSaveEmail={handleSaveEmail}
+              onDeleteEmail={handleDeleteEmail}
+              onOpenInApp={setInAppTarget}
+            />
+          )}
+
+          {activeSection === 'systems' && (
+            <SystemsPage
+              devices={devices}
+              onAddDevice={handleAddDevice}
+              onDeleteDevice={handleDeleteDevice}
+              connectors={connectors}
+              onAddConnector={handleAddConnector}
+              onDeleteConnector={handleDeleteConnector}
+              onUpdateConnectorResult={handleUpdateConnectorResult}
+              isAdmin={isAdmin}
+              adminEmail={firebaseUser?.email || ADMIN_EMAIL}
+              sessionKey={sessionKey}
+              operatorName={userName || firebaseUser?.displayName || 'Operator'}
+              getAdminToken={getAdminToken}
+              getUserToken={getUserToken}
+              onAuditEvent={(action, detail) =>
+                appendAuditLog('Core', action, detail)
+              }
+              onOpenInApp={setInAppTarget}
+              onComposeEmail={(recipient) => {
+                setEmailDraftSeed({ to: recipient, subject: '' });
+                setActiveSection('comms');
+              }}
+            />
+          )}
+
+          {activeSection === 'automation' && (
+            <AutomationPage
+              workflows={workflows}
+              devices={devices}
+              sessionKey={sessionKey}
+              operatorName={userName || firebaseUser?.displayName || 'Operator'}
+              getUserToken={getUserToken}
+              scheduleRefreshNonce={scheduleRefreshNonce}
+              onAddWorkflow={handleAddWorkflow}
+              onDeleteWorkflow={handleDeleteWorkflow}
+              onExecuteWorkflow={handleExecuteWorkflow}
+            />
+          )}
+
+          {activeSection === 'security' && (
+            <SecurityHubPage
+              vaultItems={vaultItems}
+              accounts={accounts}
+              devices={devices}
+              onAddVaultItem={handleAddVaultItem}
+              onDeleteVaultItem={handleDeleteVaultItem}
+              completedModuleIds={completedModuleIds}
+              onToggleCourseComplete={handleToggleCourseComplete}
+              selectedCourseId={selectedCourseId}
+              onSelectCourse={setSelectedCourseId}
+            />
+          )}
+
+          {activeSection === 'monitoring' && (
+            <MonitoringPage
+              devices={devices}
+              logs={auditLogs}
+              analytics={analytics}
+              onClearLogs={() => setAuditLogs([])}
+              onLogPingResult={(devName, ok, detail) =>
+                appendAuditLog(
+                  'Monitoring',
+                  `Health check: ${devName}`,
+                  detail,
+                  ok ? 'Verified' : 'Warning'
+                )
+              }
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+            />
+          )}
+
+          {isAdmin && activeSection === 'admin-accounts' && (
+            <AdminAccountsPage
+              adminEmail={firebaseUser?.email || ADMIN_EMAIL}
+              getAdminToken={getAdminToken}
+              onOpenInApp={setInAppTarget}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* In-App Output & Portal Viewer */}
+      <InAppViewerModal
+        target={inAppTarget}
+        onClose={() => setInAppTarget(null)}
+        getUserToken={getUserToken}
+        mindSkills={activeMindSkills}
+        workspace={workspaceContext}
+      />
+
+      {/* CTRL Noted Alert Dialog */}
+      <CtrlAlertBanner
+        message={alertMessage}
+        onDismiss={() => setAlertMessage(null)}
+      />
+
+      {/* Offline Resilience Banner */}
+      <OfflineIndicator />
+    </div>
+  );
+}

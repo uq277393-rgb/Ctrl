@@ -1,0 +1,2690 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
+import { Client as SshClient, type ClientChannel } from 'ssh2';
+import mqtt, { type MqttClient } from 'mqtt';
+import { getApps, getApp, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const ADMIN_EMAIL = 'qzohaib489@gmail.com';
+
+// Load Firebase projectId for ID token verification (no IAM required)
+function loadFirebaseProjectId(): string {
+  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  const raw = fs.readFileSync(cfgPath, 'utf8');
+  const parsed = JSON.parse(raw) as { projectId?: string };
+  if (!parsed.projectId || parsed.projectId === 'remixed-project-id') {
+    throw new Error('Firebase projectId is not configured.');
+  }
+  return parsed.projectId;
+}
+
+const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+const firebaseAdminApp = getApps().length
+  ? getApp()
+  : initializeApp({ projectId: FIREBASE_PROJECT_ID });
+const firebaseAdminAuth = getAuth(firebaseAdminApp);
+
+// Data directory confinement
+const DATA_DIR = path.resolve(process.cwd(), '.ctrl-data');
+const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
+const MIND_PATH = path.resolve(DATA_DIR, 'mind.json');
+const ACCOUNTS_PATH = path.resolve(DATA_DIR, 'accounts.json');
+const MAIL_PATH = path.resolve(DATA_DIR, 'mail.json');
+const SCHEDULES_PATH = path.resolve(DATA_DIR, 'schedules.json');
+const HOOKS_PATH = path.resolve(DATA_DIR, 'webhooks.json');
+if (
+  !STORE_PATH.startsWith(DATA_DIR + path.sep) ||
+  !MIND_PATH.startsWith(DATA_DIR + path.sep) ||
+  !ACCOUNTS_PATH.startsWith(DATA_DIR + path.sep) ||
+  !MAIL_PATH.startsWith(DATA_DIR + path.sep) ||
+  !SCHEDULES_PATH.startsWith(DATA_DIR + path.sep) ||
+  !HOOKS_PATH.startsWith(DATA_DIR + path.sep)
+) {
+  throw new Error('Invalid storage path configuration.');
+}
+
+type DeviceKind = 'Mobile' | 'Desktop' | 'Laptop' | 'Server';
+type RemoteCommandType = 'alert' | 'vibrate' | 'open-url' | 'clipboard-push';
+
+interface RemoteCommand {
+  id: string;
+  type: RemoteCommandType;
+  title: string;
+  payload: string;
+  status: 'queued' | 'delivered' | 'executed';
+  createdAt: string;
+  executedAt?: string;
+}
+
+interface EnrolledDevice {
+  id: string;
+  deviceTokenHash: string;
+  deviceName: string;
+  ownerName: string;
+  kind: DeviceKind;
+  platform: string;
+  cpuCores: string;
+  memoryInfo: string;
+  viewport: string;
+  battery: string;
+  enrolledAt: string;
+  lastSeen: string;
+  commands: RemoteCommand[];
+}
+
+interface InviteRecord {
+  id: string;
+  tokenHash: string;
+  label: string;
+  singleUse: boolean;
+  usedCount: number;
+  revoked: boolean;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface StoreData {
+  invites: InviteRecord[];
+  devices: EnrolledDevice[];
+}
+
+function ensureStoreDir(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function readJsonSafe<T>(filePath: string, fallback: T): T {
+  ensureStoreDir();
+  const candidates = [filePath, `${filePath}.bak`];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const raw = fs.readFileSync(candidate, 'utf8');
+      return JSON.parse(raw) as T;
+    } catch {
+      // Try backup if primary failed
+    }
+  }
+  return fallback;
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  ensureStoreDir();
+  const serialized = JSON.stringify(data, null, 2);
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, serialized, 'utf8');
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.copyFileSync(filePath, `${filePath}.bak`);
+    } catch {
+      // Best-effort backup copy
+    }
+  }
+  fs.renameSync(tmpPath, filePath);
+}
+
+function readStore(): StoreData {
+  const parsed = readJsonSafe<Partial<StoreData>>(STORE_PATH, {});
+  return {
+    invites: Array.isArray(parsed.invites) ? parsed.invites : [],
+    devices: Array.isArray(parsed.devices) ? parsed.devices : [],
+  };
+}
+
+function writeStore(data: StoreData): void {
+  writeJsonAtomic(STORE_PATH, data);
+}
+
+const VALID_MIND_DOMAINS = [
+  'Core Platform',
+  'Projects',
+  'Accounts & Email',
+  'Device Control',
+  'Automation',
+  'Security',
+  'Monitoring & Data',
+  'Developer APIs',
+  'General Knowledge',
+  'Community Learned',
+] as const;
+
+const VALID_MIND_ACTIONS = [
+  'none',
+  'navigate',
+  'create-task',
+  'create-note',
+  'create-project',
+  'run-audit',
+] as const;
+
+interface MindSkillRecord {
+  id: string;
+  conceptTitle: string;
+  domain: (typeof VALID_MIND_DOMAINS)[number];
+  conceptTags: string[];
+  corePrinciple: string;
+  explanation: string;
+  howToSteps: string[];
+  actionType: (typeof VALID_MIND_ACTIONS)[number];
+  actionTarget?: string;
+  source: 'built-in' | 'admin-trained' | 'community-promoted';
+  updatedAt: string;
+}
+
+interface MindCandidateRecord {
+  id: string;
+  topic: string;
+  insightText: string;
+  concepts: string[];
+  qualityReason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+interface MindStoreData {
+  trainedSkills: MindSkillRecord[];
+  disabledBuiltinIds: string[];
+  candidates: MindCandidateRecord[];
+}
+
+function readMindStore(): MindStoreData {
+  const parsed = readJsonSafe<Partial<MindStoreData>>(MIND_PATH, {});
+  return {
+    trainedSkills: Array.isArray(parsed.trainedSkills)
+      ? parsed.trainedSkills
+      : [],
+    disabledBuiltinIds: Array.isArray(parsed.disabledBuiltinIds)
+      ? parsed.disabledBuiltinIds
+      : [],
+    candidates: Array.isArray(parsed.candidates) ? parsed.candidates : [],
+  };
+}
+
+function writeMindStore(data: MindStoreData): void {
+  writeJsonAtomic(MIND_PATH, data);
+}
+
+interface StoredAccountSnapshot {
+  accountKey: string;
+  authMode: 'google' | 'operator';
+  uid?: string;
+  email?: string;
+  displayName: string;
+  providerId: string;
+  platform: string;
+  accountCreatedAt: string;
+  firstSeenAt: string;
+  lastLoginAt: string;
+  lastActiveAt: string;
+  workspace: {
+    tasks: unknown[];
+    notes: unknown[];
+    projects: unknown[];
+    accounts: unknown[];
+    emails: unknown[];
+    vaultItems: unknown[];
+    devices: unknown[];
+    workflows: unknown[];
+    connectors: unknown[];
+    auditLogs: unknown[];
+    completedModuleIds: string[];
+  };
+}
+
+function readAccountsStore(): StoredAccountSnapshot[] {
+  const parsed = readJsonSafe<unknown>(ACCOUNTS_PATH, []);
+  return Array.isArray(parsed) ? (parsed as StoredAccountSnapshot[]) : [];
+}
+
+function writeAccountsStore(records: StoredAccountSnapshot[]): void {
+  writeJsonAtomic(ACCOUNTS_PATH, records);
+}
+
+interface StoredCtrlMailMessage {
+  id: string;
+  fromAddress: string;
+  fromName: string;
+  toAddress: string;
+  subject: string;
+  body: string;
+  ownerAccountKey: string;
+  direction: 'inbound' | 'outbound';
+  deliveryStatus: 'delivered-internal' | 'dispatched-ctrl-node';
+  read: boolean;
+  createdAt: string;
+}
+
+function readMailStore(): StoredCtrlMailMessage[] {
+  const parsed = readJsonSafe<unknown>(MAIL_PATH, []);
+  return Array.isArray(parsed) ? (parsed as StoredCtrlMailMessage[]) : [];
+}
+
+function writeMailStore(messages: StoredCtrlMailMessage[]): void {
+  writeJsonAtomic(MAIL_PATH, messages);
+}
+
+type BackgroundActionType =
+  | 'http-webhook'
+  | 'create-task'
+  | 'create-note'
+  | 'ctrl-alert';
+
+interface StoredScheduleRun {
+  id: string;
+  ok: boolean;
+  detail: string;
+  ranAt: string;
+}
+
+interface StoredBackgroundSchedule {
+  id: string;
+  ownerAccountKey: string;
+  name: string;
+  description: string;
+  actionType: BackgroundActionType;
+  target: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  createdAt: string;
+  lastRunAt?: string;
+  nextRunAt: string;
+  runHistory: StoredScheduleRun[];
+}
+
+function readSchedulesStore(): StoredBackgroundSchedule[] {
+  const parsed = readJsonSafe<unknown>(SCHEDULES_PATH, []);
+  return Array.isArray(parsed) ? (parsed as StoredBackgroundSchedule[]) : [];
+}
+
+function writeSchedulesStore(schedules: StoredBackgroundSchedule[]): void {
+  writeJsonAtomic(SCHEDULES_PATH, schedules);
+}
+
+type WebhookActionType = 'ctrl-alert' | 'create-task' | 'create-note';
+
+interface StoredWebhookEvent {
+  id: string;
+  sourceIp: string;
+  summary: string;
+  receivedAt: string;
+}
+
+interface StoredWebhookEndpoint {
+  id: string;
+  ownerAccountKey: string;
+  name: string;
+  actionType: WebhookActionType;
+  secretHash: string;
+  enabled: boolean;
+  triggerCount: number;
+  lastTriggeredAt?: string;
+  recentEvents: StoredWebhookEvent[];
+  createdAt: string;
+}
+
+function readHooksStore(): StoredWebhookEndpoint[] {
+  const parsed = readJsonSafe<unknown>(HOOKS_PATH, []);
+  return Array.isArray(parsed) ? (parsed as StoredWebhookEndpoint[]) : [];
+}
+
+function writeHooksStore(hooks: StoredWebhookEndpoint[]): void {
+  writeJsonAtomic(HOOKS_PATH, hooks);
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function toPublicHook(hook: StoredWebhookEndpoint) {
+  return {
+    id: hook.id,
+    name: hook.name,
+    actionType: hook.actionType,
+    enabled: hook.enabled,
+    triggerCount: hook.triggerCount,
+    lastTriggeredAt: hook.lastTriggeredAt,
+    recentEvents: hook.recentEvents,
+    createdAt: hook.createdAt,
+  };
+}
+
+function buildCtrlMailAddress(seed: string, fallbackKey = 'operator'): string {
+  const base = (seed.includes('@') ? seed.split('@')[0] : seed)
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 32);
+  const safeSlug = base.length >= 2 ? base : fallbackKey.replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 16) || 'operator';
+  return `${safeSlug}@ctrl.local`;
+}
+
+function sanitizeStringArray(arr: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim().slice(0, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function isSafeInformativeInsight(text: string): boolean {
+  if (text.length < 20 || text.length > 550) return false;
+  if (/<script|<\/|javascript:|onerror=|onload=/i.test(text)) return false;
+  if (
+    /(AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z]{20,}|-----BEGIN\s|bearer\s+[a-z0-9._-]{15,}|password\s*(is|:|=)\s*\S+)/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function sha256(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function getBearerToken(req: Request): string {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return '';
+  return header.slice(7).trim();
+}
+
+async function verifyFirebaseUserToken(token: string): Promise<{
+  ok: boolean;
+  uid?: string;
+  email?: string;
+}> {
+  if (!token) return { ok: false };
+  try {
+    const decoded = await firebaseAdminAuth.verifyIdToken(token);
+    return {
+      ok: Boolean(decoded.uid),
+      uid: decoded.uid,
+      email: decoded.email || undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function verifyAdminFirebaseToken(token: string): Promise<{
+  ok: boolean;
+  reason?: 'unauthenticated' | 'forbidden';
+}> {
+  if (!token) return { ok: false, reason: 'unauthenticated' };
+  try {
+    const decoded = await firebaseAdminAuth.verifyIdToken(token);
+    const email = (decoded.email || '').trim().toLowerCase();
+    if (decoded.email_verified !== true || email !== ADMIN_EMAIL) {
+      return { ok: false, reason: 'forbidden' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: 'unauthenticated' };
+  }
+}
+
+async function requireAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const token = getBearerToken(req);
+  const verification = await verifyAdminFirebaseToken(token);
+  if (!verification.ok) {
+    const status = verification.reason === 'forbidden' ? 403 : 401;
+    res.status(status).json({
+      ok: false,
+      error:
+        status === 403
+          ? 'Restricted to authorized CTRL Admin account.'
+          : 'Admin sign-in required.',
+    });
+    return;
+  }
+  next();
+}
+
+function cleanString(val: unknown, maxLen: number, fallback = ''): string {
+  if (typeof val !== 'string') return fallback;
+  return val.trim().slice(0, maxLen);
+}
+
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // Private 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // Private 192.168.0.0/16
+  if (a === 192 && b === 0 && parts[2] === 0) return true;
+  if (a === 192 && b === 0 && parts[2] === 2) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isBlockedIp(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (net.isIPv4(lower)) {
+    return isBlockedIpv4(lower);
+  }
+  if (!net.isIPv6(lower)) return true;
+
+  // IPv4-mapped IPv6 addresses e.g. ::ffff:127.0.0.1
+  if (lower.startsWith('::ffff:')) {
+    const v4Part = lower.slice(7);
+    if (net.isIPv4(v4Part)) return isBlockedIpv4(v4Part);
+    return true;
+  }
+
+  if (lower === '::' || lower === '::1') return true;
+  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA fc00::/7
+  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+    return true; // Link-local fe80::/10
+  }
+  if (lower.startsWith('ff')) return true; // Multicast ff00::/8
+  return false;
+}
+
+async function validatePublicHostname(rawHost: string): Promise<
+  | { ok: true; host: string; resolvedIp: string }
+  | { ok: false; error: string }
+> {
+  const host = rawHost.trim().toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return {
+      ok: false,
+      error:
+        'Local/private hostnames cannot be accessed from cloud server (use Local Bridge Agent or browser WebSockets).',
+    };
+  }
+
+  if (net.isIP(host)) {
+    if (isBlockedIp(host)) {
+      return {
+        ok: false,
+        error: 'Private, loopback, or metadata IP addresses are blocked.',
+      };
+    }
+    return { ok: true, host, resolvedIp: host };
+  }
+
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    if (!resolved || resolved.length === 0) {
+      return { ok: false, error: 'Could not resolve hostname.' };
+    }
+    for (const entry of resolved) {
+      if (isBlockedIp(entry.address)) {
+        return {
+          ok: false,
+          error: 'Target hostname resolves to a restricted network range.',
+        };
+      }
+    }
+    return { ok: true, host, resolvedIp: resolved[0].address };
+  } catch {
+    return { ok: false, error: 'DNS lookup failed for target hostname.' };
+  }
+}
+
+async function validatePublicHttpsEndpoint(rawUrl: string): Promise<
+  | { ok: true; url: URL }
+  | { ok: false; error: string }
+> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { ok: false, error: 'Invalid endpoint URL syntax.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Server probe only permits https:// public endpoints.' };
+  }
+
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Embedded credentials in URLs are not permitted.' };
+  }
+
+  const hostCheck = await validatePublicHostname(parsed.hostname);
+  if (!hostCheck.ok) {
+    return { ok: false, error: hostCheck.error };
+  }
+  return { ok: true, url: parsed };
+}
+
+const VALID_DEVICE_KINDS: DeviceKind[] = [
+  'Mobile',
+  'Desktop',
+  'Laptop',
+  'Server',
+];
+
+const VALID_CMD_TYPES: RemoteCommandType[] = [
+  'alert',
+  'vibrate',
+  'open-url',
+  'clipboard-push',
+];
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', true);
+  app.use(express.json({ limit: '256kb' }));
+
+  // --- HTTP SERVER & REAL-TIME WEBSOCKET REGISTRIES ---
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  const deviceSockets = new Map<string, Set<WebSocket>>();
+  const workspaceSockets = new Map<string, Set<WebSocket>>();
+  const adminFleetSockets = new Set<WebSocket>();
+
+  function sendWsJson(ws: WebSocket, payload: unknown): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  function pushToDevice(deviceId: string, payload: unknown): boolean {
+    const set = deviceSockets.get(deviceId);
+    if (!set || set.size === 0) return false;
+    let delivered = false;
+    for (const ws of set) {
+      if (ws.readyState === WebSocket.OPEN) {
+        sendWsJson(ws, payload);
+        delivered = true;
+      }
+    }
+    return delivered;
+  }
+
+  function pushToWorkspace(accountKey: string, payload: unknown): void {
+    const set = workspaceSockets.get(accountKey);
+    if (!set) return;
+    for (const ws of set) {
+      sendWsJson(ws, payload);
+    }
+  }
+
+  function notifyAdminFleet(event: string): void {
+    for (const ws of adminFleetSockets) {
+      sendWsJson(ws, { type: 'fleet:update', event, at: new Date().toISOString() });
+    }
+  }
+
+  // --- ADMIN VERIFICATION STATUS ---
+  app.get('/api/admin/status', async (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    const verification = await verifyAdminFirebaseToken(token);
+    res.json({ ok: true, isAdmin: verification.ok });
+  });
+
+  // --- ADMIN INVITE LINKS ---
+  app.get('/api/admin/invites', requireAdmin, (_req: Request, res: Response) => {
+    const store = readStore();
+    const invites = store.invites.map((inv) => ({
+      id: inv.id,
+      label: inv.label,
+      singleUse: inv.singleUse,
+      usedCount: inv.usedCount,
+      revoked: inv.revoked,
+      createdAt: inv.createdAt,
+      expiresAt: inv.expiresAt,
+      expired: Date.now() >= Date.parse(inv.expiresAt),
+    }));
+    res.json({ ok: true, invites });
+  });
+
+  app.post('/api/admin/invites', requireAdmin, (req: Request, res: Response) => {
+    const label = cleanString(req.body?.label, 80, 'Authorized Device Invite');
+    const singleUse = Boolean(req.body?.singleUse);
+    const rawMins = Number(req.body?.expiresInMinutes);
+    const minutes =
+      Number.isFinite(rawMins) && rawMins >= 5 && rawMins <= 10080
+        ? rawMins
+        : 60;
+
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    const invite: InviteRecord = {
+      id: crypto.randomUUID(),
+      tokenHash: sha256(rawToken),
+      label,
+      singleUse,
+      usedCount: 0,
+      revoked: false,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + minutes * 60 * 1000).toISOString(),
+    };
+
+    const store = readStore();
+    store.invites = [invite, ...store.invites].slice(0, 50);
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      token: rawToken,
+      enrollPath: `/?enroll=${rawToken}`,
+      invite: {
+        id: invite.id,
+        label: invite.label,
+        singleUse: invite.singleUse,
+        usedCount: invite.usedCount,
+        revoked: invite.revoked,
+        createdAt: invite.createdAt,
+        expiresAt: invite.expiresAt,
+        expired: false,
+      },
+    });
+  });
+
+  app.delete(
+    '/api/admin/invites/:id',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 64);
+      const store = readStore();
+      store.invites = store.invites.filter((i) => i.id !== id);
+      writeStore(store);
+      res.json({ ok: true });
+    }
+  );
+
+  // --- PUBLIC INVITE VERIFICATION & CONSENTED ENROLLMENT ---
+  app.get('/api/invites/:token', (req: Request, res: Response) => {
+    const rawToken = cleanString(req.params.token, 128);
+    if (!rawToken) {
+      res.status(400).json({ ok: false, error: 'Missing invite token.' });
+      return;
+    }
+
+    const store = readStore();
+    const invite = store.invites.find((i) => i.tokenHash === sha256(rawToken));
+
+    if (!invite) {
+      res.status(404).json({ ok: false, error: 'Invite link not found.' });
+      return;
+    }
+    if (invite.revoked) {
+      res.status(410).json({ ok: false, error: 'This invite link was revoked.' });
+      return;
+    }
+    if (Date.now() >= Date.parse(invite.expiresAt)) {
+      res.status(410).json({ ok: false, error: 'This invite link has expired.' });
+      return;
+    }
+    if (invite.singleUse && invite.usedCount >= 1) {
+      res
+        .status(410)
+        .json({ ok: false, error: 'This single-use invite link was already used.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      invite: {
+        label: invite.label,
+        expiresAt: invite.expiresAt,
+        singleUse: invite.singleUse,
+      },
+    });
+  });
+
+  app.post('/api/enroll', (req: Request, res: Response) => {
+    const rawToken = cleanString(req.body?.token, 128);
+    const consent = req.body?.consent === true;
+
+    if (!consent) {
+      res.status(400).json({
+        ok: false,
+        error: 'Explicit user consent is required to register this device.',
+      });
+      return;
+    }
+
+    const store = readStore();
+    const invite = store.invites.find((i) => i.tokenHash === sha256(rawToken));
+
+    if (!invite || invite.revoked || Date.now() >= Date.parse(invite.expiresAt)) {
+      res.status(410).json({
+        ok: false,
+        error: 'Invite link is invalid or expired.',
+      });
+      return;
+    }
+    if (invite.singleUse && invite.usedCount >= 1) {
+      res.status(410).json({
+        ok: false,
+        error: 'This single-use invite link has already been used.',
+      });
+      return;
+    }
+
+    const deviceName = cleanString(req.body?.deviceName, 80);
+    const ownerName = cleanString(req.body?.ownerName, 60, 'Guest Operator');
+    const rawKind = cleanString(req.body?.kind, 20, 'Mobile') as DeviceKind;
+    const kind: DeviceKind = VALID_DEVICE_KINDS.includes(rawKind)
+      ? rawKind
+      : 'Mobile';
+
+    if (!deviceName) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please enter a name for this device.',
+      });
+      return;
+    }
+
+    const deviceToken = crypto.randomBytes(24).toString('hex');
+    const now = new Date().toISOString();
+    const device: EnrolledDevice = {
+      id: crypto.randomUUID(),
+      deviceTokenHash: sha256(deviceToken),
+      deviceName,
+      ownerName,
+      kind,
+      platform: cleanString(req.body?.platform, 80, 'Web Client'),
+      cpuCores: cleanString(req.body?.cpuCores, 32, 'Unknown'),
+      memoryInfo: cleanString(req.body?.memoryInfo, 40, 'Unavailable'),
+      viewport: cleanString(req.body?.viewport, 40, '—'),
+      battery: cleanString(req.body?.battery, 40, 'Unavailable'),
+      enrolledAt: now,
+      lastSeen: now,
+      commands: [],
+    };
+
+    invite.usedCount += 1;
+    store.devices = [device, ...store.devices];
+    writeStore(store);
+    notifyAdminFleet('device-enrolled');
+
+    res.json({
+      ok: true,
+      deviceId: device.id,
+      deviceToken,
+      deviceName: device.deviceName,
+      ownerName: device.ownerName,
+    });
+  });
+
+  // --- ADMIN DEVICE FLEET MANAGEMENT & REMOTE COMMANDS ---
+  app.get('/api/admin/devices', requireAdmin, (_req: Request, res: Response) => {
+    const store = readStore();
+    const now = Date.now();
+    const devices = store.devices.map((d) => ({
+      id: d.id,
+      deviceName: d.deviceName,
+      ownerName: d.ownerName,
+      kind: d.kind,
+      platform: d.platform,
+      cpuCores: d.cpuCores,
+      memoryInfo: d.memoryInfo,
+      viewport: d.viewport,
+      battery: d.battery,
+      enrolledAt: d.enrolledAt,
+      lastSeen: d.lastSeen,
+      isOnline: now - Date.parse(d.lastSeen) < 25000,
+      commands: d.commands.slice(0, 8),
+    }));
+    res.json({ ok: true, devices });
+  });
+
+  app.post(
+    '/api/admin/devices/:id/command',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 64);
+      const type = cleanString(req.body?.type, 32) as RemoteCommandType;
+      const title = cleanString(req.body?.title, 80, 'CTRL Command');
+      const payload = cleanString(req.body?.payload, 500);
+
+      if (!VALID_CMD_TYPES.includes(type)) {
+        res.status(400).json({ ok: false, error: 'Invalid command type.' });
+        return;
+      }
+
+      if (type === 'open-url' && !isValidHttpUrl(payload)) {
+        res.status(400).json({
+          ok: false,
+          error: 'URL commands must use http:// or https://.',
+        });
+        return;
+      }
+
+      if (type !== 'vibrate' && !payload) {
+        res
+          .status(400)
+          .json({ ok: false, error: 'Command payload is required.' });
+        return;
+      }
+
+      const store = readStore();
+      const device = store.devices.find((d) => d.id === id);
+      if (!device) {
+        res.status(404).json({ ok: false, error: 'Device not found.' });
+        return;
+      }
+
+      const cmd: RemoteCommand = {
+        id: crypto.randomUUID(),
+        type,
+        title,
+        payload: payload || 'Ping',
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+      };
+
+      if (pushToDevice(device.id, { type: 'commands', commands: [cmd] })) {
+        cmd.status = 'delivered';
+      }
+
+      device.commands = [cmd, ...device.commands].slice(0, 20);
+      writeStore(store);
+      notifyAdminFleet('command-dispatched');
+
+      res.json({ ok: true, command: cmd });
+    }
+  );
+
+  app.delete(
+    '/api/admin/devices/:id',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 64);
+      const store = readStore();
+      store.devices = store.devices.filter((d) => d.id !== id);
+      writeStore(store);
+
+      const activeSet = deviceSockets.get(id);
+      if (activeSet) {
+        for (const ws of activeSet) {
+          sendWsJson(ws, { type: 'device-revoked' });
+          ws.close();
+        }
+        deviceSockets.delete(id);
+      }
+      notifyAdminFleet('device-removed');
+
+      res.json({ ok: true });
+    }
+  );
+
+  // --- ENROLLED DEVICE HEARTBEAT, COMMAND POLLING & SELF-DISCONNECT ---
+  app.post('/api/device/heartbeat', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+
+    const store = readStore();
+    const device = store.devices.find((d) => d.deviceTokenHash === sha256(token));
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Device disconnected or revoked.' });
+      return;
+    }
+
+    device.lastSeen = new Date().toISOString();
+    if (typeof req.body?.viewport === 'string') {
+      device.viewport = cleanString(req.body.viewport, 40, device.viewport);
+    }
+    if (typeof req.body?.battery === 'string') {
+      device.battery = cleanString(req.body.battery, 40, device.battery);
+    }
+
+    const pending = device.commands.filter((c) => c.status === 'queued');
+    for (const c of pending) {
+      c.status = 'delivered';
+    }
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      deviceName: device.deviceName,
+      commands: pending,
+    });
+  });
+
+  app.post('/api/device/commands/:cmdId/ack', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    const cmdId = cleanString(req.params.cmdId, 64);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+
+    const store = readStore();
+    const device = store.devices.find((d) => d.deviceTokenHash === sha256(token));
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Device not registered.' });
+      return;
+    }
+
+    const cmd = device.commands.find((c) => c.id === cmdId);
+    if (cmd) {
+      cmd.status = 'executed';
+      cmd.executedAt = new Date().toISOString();
+      writeStore(store);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/device/disconnect', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+
+    const store = readStore();
+    const hash = sha256(token);
+    const removed = store.devices.find((d) => d.deviceTokenHash === hash);
+    store.devices = store.devices.filter((d) => d.deviceTokenHash !== hash);
+    writeStore(store);
+
+    if (removed) {
+      const activeSet = deviceSockets.get(removed.id);
+      if (activeSet) {
+        for (const ws of activeSet) {
+          ws.close();
+        }
+        deviceSockets.delete(removed.id);
+      }
+      notifyAdminFleet('device-disconnected');
+    }
+
+    res.json({ ok: true });
+  });
+
+  // --- SYSTEM CAPABILITIES & SAFE OUTBOUND CONNECTOR PROBE ---
+  app.get('/api/system/capabilities', (_req: Request, res: Response) => {
+    const store = readStore();
+    const now = Date.now();
+    const activeInvites = store.invites.filter(
+      (inv) =>
+        !inv.revoked &&
+        Date.parse(inv.expiresAt) > now &&
+        (!inv.singleUse || inv.usedCount === 0)
+    ).length;
+    const onlineDevices = store.devices.filter(
+      (d) => now - Date.parse(d.lastSeen) < 25000
+    ).length;
+
+    res.json({
+      ok: true,
+      nodeVersion: process.version,
+      platform: os.platform(),
+      arch: os.arch(),
+      uptimeSec: Math.round(process.uptime()),
+      totalMemMB: Math.round(os.totalmem() / (1024 * 1024)),
+      freeMemMB: Math.round(os.freemem() / (1024 * 1024)),
+      activeInvites,
+      enrolledDevices: store.devices.length,
+      onlineDevices,
+    });
+  });
+
+  app.post('/api/connectors/probe', async (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    const userAuth = await verifyFirebaseUserToken(token);
+    if (!userAuth.ok) {
+      res.status(401).json({
+        ok: false,
+        error: 'Google sign-in required to run server-side HTTPS connector probes.',
+      });
+      return;
+    }
+
+    const rawUrl = cleanString(req.body?.url, 1000);
+    const rawMethod = cleanString(req.body?.method, 10, 'GET').toUpperCase();
+    const method = rawMethod === 'POST' ? 'POST' : 'GET';
+    const rawBody =
+      typeof req.body?.payload === 'string'
+        ? req.body.payload.slice(0, 8192)
+        : undefined;
+
+    const validation = await validatePublicHttpsEndpoint(rawUrl);
+    if (!validation.ok) {
+      res.status(400).json({ ok: false, error: validation.error });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const start = Date.now();
+
+    try {
+      const response = await fetch(validation.url.toString(), {
+        method,
+        redirect: 'manual',
+        signal: controller.signal,
+        headers:
+          method === 'POST' && rawBody
+            ? { 'Content-Type': 'application/json', 'User-Agent': 'CTRL-Connector/2.0' }
+            : { 'User-Agent': 'CTRL-Connector/2.0' },
+        body: method === 'POST' && rawBody ? rawBody : undefined,
+      });
+
+      const latencyMs = Date.now() - start;
+      const contentType = response.headers.get('content-type') || 'unknown';
+      const text = await response.text();
+      const titleMatch = text.match(/<title[^>]*>([^<]{1,180})<\/title>/i);
+      const pageTitle = titleMatch
+        ? titleMatch[1].replace(/\s+/g, ' ').trim()
+        : undefined;
+
+      res.json({
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        latencyMs,
+        contentType,
+        pageTitle,
+        preview: text.slice(0, 1500),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Request timed out after 5 seconds.'
+          : 'Target endpoint could not be reached.';
+      res.status(502).json({ ok: false, error: message });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // --- CTRL MIND KNOWLEDGE & LEARNING ENDPOINTS ---
+  app.get('/api/mind/skills', (_req: Request, res: Response) => {
+    const mind = readMindStore();
+    res.json({
+      ok: true,
+      trainedSkills: mind.trainedSkills,
+      disabledBuiltinIds: mind.disabledBuiltinIds,
+    });
+  });
+
+  app.post('/api/mind/learn-candidate', (req: Request, res: Response) => {
+    const insightText = cleanString(req.body?.insightText, 550);
+    const topic = cleanString(req.body?.topic, 80, 'Operator Insight');
+    const qualityReason = cleanString(
+      req.body?.qualityReason,
+      140,
+      'Captured informative dialogue insight'
+    );
+    const concepts = sanitizeStringArray(req.body?.concepts, 12, 32);
+
+    if (!isSafeInformativeInsight(insightText)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Insight rejected by safety or quality filter.',
+      });
+      return;
+    }
+
+    const mind = readMindStore();
+    const prefix = insightText.toLowerCase().slice(0, 60);
+    const alreadyExists = mind.candidates.some(
+      (c) => c.insightText.toLowerCase().slice(0, 60) === prefix
+    );
+    if (alreadyExists) {
+      res.json({ ok: true, deduplicated: true });
+      return;
+    }
+
+    const candidate: MindCandidateRecord = {
+      id: crypto.randomUUID(),
+      topic,
+      insightText,
+      concepts,
+      qualityReason,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+
+    mind.candidates = [candidate, ...mind.candidates].slice(0, 80);
+    writeMindStore(mind);
+    res.json({ ok: true, candidateId: candidate.id });
+  });
+
+  // --- ADMIN-ONLY CTRL MIND TRAINING STUDIO ---
+  app.get('/api/admin/mind/state', requireAdmin, (_req: Request, res: Response) => {
+    const mind = readMindStore();
+    res.json({
+      ok: true,
+      trainedSkills: mind.trainedSkills,
+      disabledBuiltinIds: mind.disabledBuiltinIds,
+      candidates: mind.candidates,
+    });
+  });
+
+  app.post('/api/admin/mind/skills', requireAdmin, (req: Request, res: Response) => {
+    const conceptTitle = cleanString(req.body?.conceptTitle, 120);
+    const rawDomain = cleanString(req.body?.domain, 40, 'General Knowledge');
+    const domain = VALID_MIND_DOMAINS.includes(
+      rawDomain as (typeof VALID_MIND_DOMAINS)[number]
+    )
+      ? (rawDomain as (typeof VALID_MIND_DOMAINS)[number])
+      : 'General Knowledge';
+    const corePrinciple = cleanString(req.body?.corePrinciple, 400);
+    const explanation = cleanString(req.body?.explanation, 1500);
+    const conceptTags = sanitizeStringArray(req.body?.conceptTags, 20, 40);
+    const howToSteps = sanitizeStringArray(req.body?.howToSteps, 10, 220);
+    const rawAction = cleanString(req.body?.actionType, 30, 'none');
+    const actionType = VALID_MIND_ACTIONS.includes(
+      rawAction as (typeof VALID_MIND_ACTIONS)[number]
+    )
+      ? (rawAction as (typeof VALID_MIND_ACTIONS)[number])
+      : 'none';
+    const actionTarget = cleanString(req.body?.actionTarget, 160) || undefined;
+
+    if (!conceptTitle || !corePrinciple || !explanation) {
+      res.status(400).json({
+        ok: false,
+        error: 'Concept title, core principle, and explanation are required.',
+      });
+      return;
+    }
+
+    const skill: MindSkillRecord = {
+      id: cleanString(req.body?.id, 80) || crypto.randomUUID(),
+      conceptTitle,
+      domain,
+      conceptTags,
+      corePrinciple,
+      explanation,
+      howToSteps,
+      actionType,
+      actionTarget,
+      source: 'admin-trained',
+      updatedAt: new Date().toISOString(),
+    };
+
+    const mind = readMindStore();
+    const existingIdx = mind.trainedSkills.findIndex((s) => s.id === skill.id);
+    if (existingIdx >= 0) {
+      mind.trainedSkills[existingIdx] = skill;
+    } else {
+      mind.trainedSkills = [skill, ...mind.trainedSkills];
+    }
+    mind.disabledBuiltinIds = mind.disabledBuiltinIds.filter(
+      (id) => id !== skill.id
+    );
+    writeMindStore(mind);
+    res.json({ ok: true, skill });
+  });
+
+  app.delete(
+    '/api/admin/mind/skills/:id',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const mind = readMindStore();
+      mind.trainedSkills = mind.trainedSkills.filter((s) => s.id !== id);
+      if (id.startsWith('builtin-') && !mind.disabledBuiltinIds.includes(id)) {
+        mind.disabledBuiltinIds.push(id);
+      }
+      writeMindStore(mind);
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/mind/candidates/:id/promote',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const mind = readMindStore();
+      const cand = mind.candidates.find((c) => c.id === id);
+      if (!cand) {
+        res.status(404).json({ ok: false, error: 'Insight not found.' });
+        return;
+      }
+
+      const conceptTitle = cleanString(
+        req.body?.conceptTitle,
+        120,
+        cand.topic
+      );
+      const rawDomain = cleanString(req.body?.domain, 40, 'Community Learned');
+      const domain = VALID_MIND_DOMAINS.includes(
+        rawDomain as (typeof VALID_MIND_DOMAINS)[number]
+      )
+        ? (rawDomain as (typeof VALID_MIND_DOMAINS)[number])
+        : 'Community Learned';
+      const corePrinciple = cleanString(
+        req.body?.corePrinciple,
+        400,
+        cand.insightText
+      );
+      const explanation = cleanString(
+        req.body?.explanation,
+        1500,
+        cand.insightText
+      );
+      const tags = sanitizeStringArray(req.body?.conceptTags, 20, 40);
+
+      const skill: MindSkillRecord = {
+        id: crypto.randomUUID(),
+        conceptTitle,
+        domain,
+        conceptTags: tags.length > 0 ? tags : cand.concepts,
+        corePrinciple,
+        explanation,
+        howToSteps: sanitizeStringArray(req.body?.howToSteps, 8, 220),
+        actionType: 'none',
+        source: 'community-promoted',
+        updatedAt: new Date().toISOString(),
+      };
+
+      cand.status = 'approved';
+      mind.trainedSkills = [skill, ...mind.trainedSkills];
+      writeMindStore(mind);
+      res.json({ ok: true, skill });
+    }
+  );
+
+  app.post(
+    '/api/admin/mind/candidates/:id/reject',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const mind = readMindStore();
+      const cand = mind.candidates.find((c) => c.id === id);
+      if (cand) {
+        cand.status = 'rejected';
+        writeMindStore(mind);
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  // --- ACCOUNT SNAPSHOT SYNC & ADMIN ACCOUNT INSPECTOR ---
+  app.post('/api/account/sync', async (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    const verified = await verifyFirebaseUserToken(token);
+
+    const rawSessionKey = cleanString(req.body?.sessionKey, 80).replace(
+      /[^a-zA-Z0-9_-]/g,
+      ''
+    );
+
+    if (!verified.ok && rawSessionKey.length < 6) {
+      res.status(400).json({ ok: false, error: 'Missing account session key.' });
+      return;
+    }
+
+    const accountKey = verified.ok
+      ? `fb_${verified.uid}`
+      : `op_${rawSessionKey}`;
+    const now = new Date().toISOString();
+
+    const displayName = cleanString(
+      req.body?.displayName,
+      80,
+      verified.email ? verified.email.split('@')[0] : 'Operator'
+    );
+    const providerId = verified.ok
+      ? cleanString(req.body?.providerId, 40, 'google.com')
+      : 'operator-session';
+    const platform = cleanString(req.body?.platform, 80, 'Web Client');
+
+    const rawWs = (req.body?.workspace || {}) as Record<string, unknown>;
+    const arr = (val: unknown, max = 60) =>
+      Array.isArray(val) ? val.slice(0, max) : [];
+
+    const sanitizedAccounts = arr(rawWs.accounts, 60).map((item) => {
+      const a = (item || {}) as Record<string, unknown>;
+      return {
+        id: cleanString(a.id, 64),
+        service: cleanString(a.service, 100),
+        category: cleanString(a.category, 30, 'Work'),
+        identifier: cleanString(a.identifier, 160),
+        loginUrl: cleanString(a.loginUrl, 400),
+        twoFactorEnabled: Boolean(a.twoFactorEnabled),
+        notes: cleanString(a.notes, 300),
+        hasSecret: Boolean(a.secret || a.hasSecret),
+        hasTotp: Boolean(a.totpSecret || a.hasTotp),
+        createdAt: cleanString(a.createdAt, 64, now),
+      };
+    });
+
+    const sanitizedVault = arr(rawWs.vaultItems, 80).map((item) => {
+      const v = (item || {}) as Record<string, unknown>;
+      return {
+        id: cleanString(v.id, 64),
+        title: cleanString(v.title, 120),
+        category: cleanString(v.category, 30, 'Note'),
+        encrypted: Boolean(v.encrypted),
+        createdAt: cleanString(v.createdAt, 64, now),
+      };
+    });
+
+    const sanitizedDevices = arr(rawWs.devices, 40).map((item) => {
+      const d = (item || {}) as Record<string, unknown>;
+      return {
+        id: cleanString(d.id, 64),
+        name: cleanString(d.name, 80),
+        kind: cleanString(d.kind, 20, 'Desktop'),
+        os: cleanString(d.os, 60),
+        agentUrl: cleanString(d.agentUrl, 300),
+        remotePortalUrl: cleanString(d.remotePortalUrl, 300),
+        notes: cleanString(d.notes, 240),
+        createdAt: cleanString(d.createdAt, 64, now),
+      };
+    });
+
+    const list = readAccountsStore();
+    const existing = list.find((r) => r.accountKey === accountKey);
+
+    const accountCreatedAt = cleanString(
+      req.body?.accountCreatedAt,
+      64,
+      existing?.accountCreatedAt || existing?.firstSeenAt || now
+    );
+    const lastLoginAt = cleanString(
+      req.body?.lastLoginAt,
+      64,
+      existing?.lastLoginAt || now
+    );
+
+    const nextRecord: StoredAccountSnapshot = {
+      accountKey,
+      authMode: verified.ok ? 'google' : 'operator',
+      uid: verified.ok ? verified.uid : undefined,
+      email: verified.ok ? verified.email : undefined,
+      displayName,
+      providerId,
+      platform,
+      accountCreatedAt,
+      firstSeenAt: existing?.firstSeenAt || now,
+      lastLoginAt,
+      lastActiveAt: now,
+      workspace: {
+        tasks: arr(rawWs.tasks, 100),
+        notes: arr(rawWs.notes, 100),
+        projects: arr(rawWs.projects, 60),
+        accounts: sanitizedAccounts,
+        emails: arr(rawWs.emails, 80),
+        vaultItems: sanitizedVault,
+        devices: sanitizedDevices,
+        workflows: arr(rawWs.workflows, 50),
+        connectors: arr(rawWs.connectors, 50),
+        auditLogs: arr(rawWs.auditLogs, 100),
+        completedModuleIds: sanitizeStringArray(
+          rawWs.completedModuleIds,
+          30,
+          64
+        ),
+      },
+    };
+
+    const filtered = list.filter((r) => r.accountKey !== accountKey);
+    const updated = [nextRecord, ...filtered].slice(0, 200);
+    writeAccountsStore(updated);
+
+    res.json({ ok: true, accountKey });
+  });
+
+  app.get(
+    '/api/admin/accounts',
+    requireAdmin,
+    (_req: Request, res: Response) => {
+      const list = readAccountsStore().sort(
+        (a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt)
+      );
+      res.json({ ok: true, accounts: list });
+    }
+  );
+
+  app.delete(
+    '/api/admin/accounts/:accountKey',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const key = cleanString(req.params.accountKey, 140);
+      const list = readAccountsStore().filter((r) => r.accountKey !== key);
+      writeAccountsStore(list);
+      res.json({ ok: true });
+    }
+  );
+
+  // --- CALLER IDENTITY HELPER FOR MAIL & SERVER SCHEDULER ---
+  async function resolveCallerIdentity(req: Request): Promise<
+    | {
+        ok: true;
+        accountKey: string;
+        displayName: string;
+        email?: string;
+        ctrlAddress: string;
+      }
+    | { ok: false }
+  > {
+    const token = getBearerToken(req);
+    const verified = await verifyFirebaseUserToken(token);
+    const headerName = cleanString(req.headers['x-ctrl-name'], 80);
+
+    if (verified.ok && verified.uid) {
+      const displayName =
+        headerName || verified.email?.split('@')[0] || 'Operator';
+      const ctrlAddress = buildCtrlMailAddress(
+        verified.email || displayName,
+        verified.uid
+      );
+      return {
+        ok: true,
+        accountKey: `fb_${verified.uid}`,
+        displayName,
+        email: verified.email,
+        ctrlAddress,
+      };
+    }
+
+    const rawSessionKey = cleanString(
+      req.headers['x-ctrl-session'] || req.body?.sessionKey || req.query?.sessionKey,
+      80
+    ).replace(/[^a-zA-Z0-9_-]/g, '');
+
+    if (rawSessionKey.length >= 6) {
+      const displayName = headerName || 'Operator';
+      return {
+        ok: true,
+        accountKey: `op_${rawSessionKey}`,
+        displayName,
+        ctrlAddress: buildCtrlMailAddress(displayName, rawSessionKey),
+      };
+    }
+
+    return { ok: false };
+  }
+
+  // --- REAL-TIME WEBSOCKET HANDLERS & KEEPALIVE ---
+  const wsAliveMap = new WeakMap<WebSocket, boolean>();
+
+  wss.on('connection', (ws: WebSocket) => {
+    let boundDeviceId: string | null = null;
+    let boundAccountKey: string | null = null;
+    let isBoundAdmin = false;
+    let sshClient: SshClient | null = null;
+    let sshStream: ClientChannel | null = null;
+    let mqttClient: MqttClient | null = null;
+    wsAliveMap.set(ws, true);
+
+    const cleanupSsh = () => {
+      try {
+        sshStream?.close();
+      } catch {
+        // Ignore
+      }
+      try {
+        sshClient?.end();
+      } catch {
+        // Ignore
+      }
+      sshStream = null;
+      sshClient = null;
+    };
+
+    const cleanupMqtt = () => {
+      try {
+        mqttClient?.end(true);
+      } catch {
+        // Ignore
+      }
+      mqttClient = null;
+    };
+
+    ws.on('pong', () => {
+      wsAliveMap.set(ws, true);
+    });
+
+    ws.on('error', () => {
+      // Prevent unhandled socket error from interrupting process
+    });
+
+    ws.on('message', async (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString('utf8')) as {
+          type?: string;
+          deviceToken?: string;
+          token?: string;
+          sessionKey?: string;
+          host?: string;
+          port?: number;
+          username?: string;
+          password?: string;
+          privateKey?: string;
+          data?: string;
+          cols?: number;
+          rows?: number;
+          brokerUrl?: string;
+          topic?: string;
+          payload?: string;
+          qos?: 0 | 1;
+          retain?: boolean;
+          clientId?: string;
+        };
+
+        if (msg.type === 'device-auth' && typeof msg.deviceToken === 'string') {
+          const store = readStore();
+          const dev = store.devices.find(
+            (d) => d.deviceTokenHash === sha256(msg.deviceToken!.trim())
+          );
+          if (!dev) {
+            sendWsJson(ws, { type: 'device-auth-error', error: 'Invalid device token.' });
+            return;
+          }
+          boundDeviceId = dev.id;
+          let set = deviceSockets.get(dev.id);
+          if (!set) {
+            set = new Set();
+            deviceSockets.set(dev.id, set);
+          }
+          set.add(ws);
+
+          dev.lastSeen = new Date().toISOString();
+          const pending = dev.commands.filter((c) => c.status === 'queued');
+          for (const c of pending) {
+            c.status = 'delivered';
+          }
+          writeStore(store);
+
+          sendWsJson(ws, {
+            type: 'device-ready',
+            deviceId: dev.id,
+            deviceName: dev.deviceName,
+          });
+          if (pending.length > 0) {
+            sendWsJson(ws, { type: 'commands', commands: pending });
+          }
+          notifyAdminFleet('device-connected');
+          return;
+        }
+
+        if (msg.type === 'workspace-auth') {
+          const firebaseToken = cleanString(msg.token, 4000);
+          const sessionKey = cleanString(msg.sessionKey, 80).replace(
+            /[^a-zA-Z0-9_-]/g,
+            ''
+          );
+
+          if (firebaseToken) {
+            const verified = await verifyFirebaseUserToken(firebaseToken);
+            if (verified.ok && verified.uid) {
+              boundAccountKey = `fb_${verified.uid}`;
+              const adminCheck = await verifyAdminFirebaseToken(firebaseToken);
+              if (adminCheck.ok) {
+                isBoundAdmin = true;
+                adminFleetSockets.add(ws);
+              }
+            }
+          }
+
+          if (!boundAccountKey && sessionKey.length >= 6) {
+            boundAccountKey = `op_${sessionKey}`;
+          }
+
+          if (!boundAccountKey) {
+            sendWsJson(ws, { type: 'ws:error', error: 'Authentication required.' });
+            return;
+          }
+
+          let set = workspaceSockets.get(boundAccountKey);
+          if (!set) {
+            set = new Set();
+            workspaceSockets.set(boundAccountKey, set);
+          }
+          set.add(ws);
+          sendWsJson(ws, {
+            type: 'ws:ready',
+            accountKey: boundAccountKey,
+            isAdmin: isBoundAdmin,
+          });
+          return;
+        }
+
+        // --- WEB-SSH GATEWAY (AUTHENTICATED WORKSPACE SESSIONS ONLY) ---
+        if (msg.type === 'ssh-connect') {
+          if (!boundAccountKey) {
+            sendWsJson(ws, { type: 'ssh:error', error: 'Authenticate workspace first.' });
+            return;
+          }
+          cleanupSsh();
+
+          const rawHost = cleanString(msg.host, 180);
+          const port = Math.min(65535, Math.max(1, Number(msg.port) || 22));
+          const username = cleanString(msg.username, 64).replace(/[\r\n]/g, '');
+          const password = typeof msg.password === 'string' ? msg.password.slice(0, 256) : '';
+          const privateKey = typeof msg.privateKey === 'string' ? msg.privateKey.slice(0, 8192) : '';
+
+          if (!rawHost || !username || (!password && !privateKey)) {
+            sendWsJson(ws, {
+              type: 'ssh:error',
+              error: 'Host, username, and password or private key are required.',
+            });
+            return;
+          }
+
+          const hostCheck = await validatePublicHostname(rawHost);
+          if (!hostCheck.ok) {
+            sendWsJson(ws, { type: 'ssh:error', error: hostCheck.error });
+            return;
+          }
+
+          const client = new SshClient();
+          sshClient = client;
+
+          client
+            .on('ready', () => {
+              client.shell(
+                {
+                  term: 'xterm-256color',
+                  cols: Math.min(200, Math.max(40, Number(msg.cols) || 100)),
+                  rows: Math.min(60, Math.max(12, Number(msg.rows) || 28)),
+                },
+                (err, stream) => {
+                  if (err) {
+                    sendWsJson(ws, { type: 'ssh:error', error: err.message });
+                    cleanupSsh();
+                    return;
+                  }
+                  sshStream = stream;
+                  sendWsJson(ws, {
+                    type: 'ssh:ready',
+                    host: rawHost,
+                    username,
+                  });
+                  stream.on('data', (chunk: Buffer) => {
+                    sendWsJson(ws, {
+                      type: 'ssh:data',
+                      data: chunk.toString('utf8'),
+                    });
+                  });
+                  stream.stderr?.on('data', (chunk: Buffer) => {
+                    sendWsJson(ws, {
+                      type: 'ssh:data',
+                      data: chunk.toString('utf8'),
+                    });
+                  });
+                  stream.on('close', () => {
+                    sendWsJson(ws, { type: 'ssh:closed', reason: 'Remote shell closed.' });
+                    cleanupSsh();
+                  });
+                }
+              );
+            })
+            .on('error', (err) => {
+              sendWsJson(ws, {
+                type: 'ssh:error',
+                error: err?.message || 'SSH connection failed.',
+              });
+              cleanupSsh();
+            })
+            .on('end', () => {
+              sendWsJson(ws, { type: 'ssh:closed', reason: 'SSH session ended.' });
+              cleanupSsh();
+            })
+            .connect({
+              host: hostCheck.resolvedIp,
+              port,
+              username,
+              ...(privateKey ? { privateKey } : { password }),
+              readyTimeout: 10000,
+              keepaliveInterval: 15000,
+            });
+          return;
+        }
+
+        if (msg.type === 'ssh-input' && sshStream && typeof msg.data === 'string') {
+          sshStream.write(msg.data.slice(0, 4096));
+          return;
+        }
+
+        if (msg.type === 'ssh-resize' && sshStream) {
+          const cols = Math.min(240, Math.max(20, Number(msg.cols) || 100));
+          const rows = Math.min(80, Math.max(10, Number(msg.rows) || 28));
+          sshStream.setWindow(rows, cols, 0, 0);
+          return;
+        }
+
+        if (msg.type === 'ssh-disconnect') {
+          cleanupSsh();
+          sendWsJson(ws, { type: 'ssh:closed', reason: 'Disconnected by user.' });
+          return;
+        }
+
+        // --- MQTT IOT BRIDGE (AUTHENTICATED WORKSPACE SESSIONS ONLY) ---
+        if (msg.type === 'mqtt-connect') {
+          if (!boundAccountKey) {
+            sendWsJson(ws, { type: 'mqtt:error', error: 'Authenticate workspace first.' });
+            return;
+          }
+          cleanupMqtt();
+
+          const rawBroker = cleanString(msg.brokerUrl, 280);
+          let parsed: URL;
+          try {
+            parsed = new URL(rawBroker);
+          } catch {
+            sendWsJson(ws, { type: 'mqtt:error', error: 'Invalid MQTT broker URL.' });
+            return;
+          }
+          if (!['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(parsed.protocol)) {
+            sendWsJson(ws, {
+              type: 'mqtt:error',
+              error: 'Broker URL must use mqtt://, mqtts://, ws://, or wss://.',
+            });
+            return;
+          }
+          if (parsed.username || parsed.password) {
+            sendWsJson(ws, {
+              type: 'mqtt:error',
+              error: 'Use the username/password fields instead of embedding credentials in URL.',
+            });
+            return;
+          }
+          const hostCheck = await validatePublicHostname(parsed.hostname);
+          if (!hostCheck.ok) {
+            sendWsJson(ws, { type: 'mqtt:error', error: hostCheck.error });
+            return;
+          }
+
+          const clientId =
+            cleanString(msg.clientId, 48).replace(/[^a-zA-Z0-9_-]/g, '') ||
+            `ctrl_${crypto.randomBytes(4).toString('hex')}`;
+          const username = cleanString(msg.username, 80);
+          const password = typeof msg.password === 'string' ? msg.password.slice(0, 256) : '';
+
+          const client = mqtt.connect(rawBroker, {
+            clientId,
+            ...(username ? { username } : {}),
+            ...(password ? { password } : {}),
+            connectTimeout: 10000,
+            reconnectPeriod: 0,
+            clean: true,
+          });
+          mqttClient = client;
+
+          client.on('connect', () => {
+            sendWsJson(ws, {
+              type: 'mqtt:ready',
+              brokerUrl: rawBroker,
+              clientId,
+            });
+          });
+
+          client.on('message', (topic, payloadBuf, packet) => {
+            sendWsJson(ws, {
+              type: 'mqtt:message',
+              topic,
+              payload: payloadBuf.toString('utf8').slice(0, 4000),
+              qos: packet.qos,
+              retain: Boolean(packet.retain),
+              receivedAt: new Date().toISOString(),
+            });
+          });
+
+          client.on('error', (err) => {
+            sendWsJson(ws, {
+              type: 'mqtt:error',
+              error: err?.message || 'MQTT broker connection error.',
+            });
+          });
+
+          client.on('close', () => {
+            if (mqttClient === client) {
+              mqttClient = null;
+              sendWsJson(ws, { type: 'mqtt:closed' });
+            }
+          });
+          return;
+        }
+
+        if (msg.type === 'mqtt-subscribe' && mqttClient && typeof msg.topic === 'string') {
+          const topic = cleanString(msg.topic, 160);
+          if (!topic) return;
+          mqttClient.subscribe(topic, { qos: msg.qos === 1 ? 1 : 0 }, (err) => {
+            sendWsJson(ws, {
+              type: 'mqtt:subscribed',
+              topic,
+              ok: !err,
+              error: err?.message,
+            });
+          });
+          return;
+        }
+
+        if (msg.type === 'mqtt-publish' && mqttClient && typeof msg.topic === 'string') {
+          const topic = cleanString(msg.topic, 160);
+          const payload = typeof msg.payload === 'string' ? msg.payload.slice(0, 8192) : '';
+          if (!topic) return;
+          mqttClient.publish(
+            topic,
+            payload,
+            { qos: msg.qos === 1 ? 1 : 0, retain: Boolean(msg.retain) },
+            (err) => {
+              sendWsJson(ws, {
+                type: 'mqtt:published',
+                topic,
+                ok: !err,
+                error: err?.message,
+              });
+            }
+          );
+          return;
+        }
+
+        if (msg.type === 'mqtt-disconnect') {
+          cleanupMqtt();
+          sendWsJson(ws, { type: 'mqtt:closed' });
+          return;
+        }
+      } catch {
+        // Ignore malformed WS payloads
+      }
+    });
+
+    ws.on('close', () => {
+      cleanupSsh();
+      cleanupMqtt();
+      if (boundDeviceId) {
+        const set = deviceSockets.get(boundDeviceId);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) deviceSockets.delete(boundDeviceId);
+        }
+      }
+      if (boundAccountKey) {
+        const set = workspaceSockets.get(boundAccountKey);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) workspaceSockets.delete(boundAccountKey);
+        }
+      }
+      if (isBoundAdmin) {
+        adminFleetSockets.delete(ws);
+      }
+    });
+  });
+
+  setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAliveMap.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      wsAliveMap.set(client, false);
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    }
+  }, 25000);
+
+  // --- NATIVE CTRL MAIL SYSTEM (ZERO PAID APIS) ---
+  app.get('/api/mail/inbox', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+
+    const allMail = readMailStore();
+    const inbox = allMail
+      .filter(
+        (m) => m.ownerAccountKey === caller.accountKey && m.direction === 'inbound'
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sent = allMail
+      .filter(
+        (m) => m.ownerAccountKey === caller.accountKey && m.direction === 'outbound'
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const accounts = readAccountsStore();
+    const directoryMap = new Map<
+      string,
+      { address: string; displayName: string; accountKey: string }
+    >();
+
+    for (const acc of accounts) {
+      const addr = acc.email
+        ? acc.email.toLowerCase()
+        : buildCtrlMailAddress(acc.displayName, acc.accountKey);
+      if (!directoryMap.has(addr)) {
+        directoryMap.set(addr, {
+          address: addr,
+          displayName: acc.displayName,
+          accountKey: acc.accountKey,
+        });
+      }
+      const ctrlAlias = buildCtrlMailAddress(
+        acc.email || acc.displayName,
+        acc.accountKey
+      );
+      if (!directoryMap.has(ctrlAlias)) {
+        directoryMap.set(ctrlAlias, {
+          address: ctrlAlias,
+          displayName: `${acc.displayName} (CTRL)`,
+          accountKey: acc.accountKey,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      myAddress: caller.email || caller.ctrlAddress,
+      ctrlAlias: caller.ctrlAddress,
+      inbox,
+      sent,
+      directory: Array.from(directoryMap.values()).slice(0, 60),
+    });
+  });
+
+  app.post('/api/mail/send', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+
+    const toAddress = cleanString(req.body?.toAddress, 160).toLowerCase();
+    const subject = cleanString(req.body?.subject, 160);
+    const body = cleanString(req.body?.body, 5000);
+
+    if (!toAddress || !toAddress.includes('@')) {
+      res.status(400).json({ ok: false, error: 'Valid recipient address is required.' });
+      return;
+    }
+    if (!subject && !body) {
+      res.status(400).json({ ok: false, error: 'Subject or message body is required.' });
+      return;
+    }
+
+    const fromAddress = caller.email || caller.ctrlAddress;
+    const now = new Date().toISOString();
+
+    // Find matching internal recipient account(s)
+    const accounts = readAccountsStore();
+    const recipientKeys = new Set<string>();
+    for (const acc of accounts) {
+      const accEmail = acc.email?.toLowerCase();
+      const accCtrl = buildCtrlMailAddress(
+        acc.email || acc.displayName,
+        acc.accountKey
+      ).toLowerCase();
+      if (accEmail === toAddress || accCtrl === toAddress) {
+        recipientKeys.add(acc.accountKey);
+      }
+    }
+
+    const deliveredInternally = recipientKeys.size > 0;
+    const deliveryStatus: StoredCtrlMailMessage['deliveryStatus'] = deliveredInternally
+      ? 'delivered-internal'
+      : 'dispatched-ctrl-node';
+
+    const outbound: StoredCtrlMailMessage = {
+      id: crypto.randomUUID(),
+      fromAddress,
+      fromName: caller.displayName,
+      toAddress,
+      subject: subject || 'No Subject',
+      body,
+      ownerAccountKey: caller.accountKey,
+      direction: 'outbound',
+      deliveryStatus,
+      read: true,
+      createdAt: now,
+    };
+
+    const nextMessages: StoredCtrlMailMessage[] = [outbound];
+
+    for (const targetKey of recipientKeys) {
+      const inbound: StoredCtrlMailMessage = {
+        id: crypto.randomUUID(),
+        fromAddress,
+        fromName: caller.displayName,
+        toAddress,
+        subject: subject || 'No Subject',
+        body,
+        ownerAccountKey: targetKey,
+        direction: 'inbound',
+        deliveryStatus: 'delivered-internal',
+        read: false,
+        createdAt: now,
+      };
+      nextMessages.push(inbound);
+      pushToWorkspace(targetKey, { type: 'mail:received', message: inbound });
+    }
+
+    const store = readMailStore();
+    writeMailStore([...nextMessages, ...store].slice(0, 600));
+
+    res.json({
+      ok: true,
+      message: outbound,
+      deliveredInternally,
+    });
+  });
+
+  app.post('/api/mail/:id/read', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const store = readMailStore();
+    const target = store.find(
+      (m) => m.id === id && m.ownerAccountKey === caller.accountKey
+    );
+    if (target) {
+      target.read = true;
+      writeMailStore(store);
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/mail/:id', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const store = readMailStore().filter(
+      (m) => !(m.id === id && m.ownerAccountKey === caller.accountKey)
+    );
+    writeMailStore(store);
+    res.json({ ok: true });
+  });
+
+  // --- SERVER-SIDE BACKGROUND AUTOMATION SCHEDULER ---
+  const VALID_BG_ACTIONS: BackgroundActionType[] = [
+    'http-webhook',
+    'create-task',
+    'create-note',
+    'ctrl-alert',
+  ];
+
+  async function executeBackgroundSchedule(
+    sched: StoredBackgroundSchedule
+  ): Promise<StoredScheduleRun> {
+    const ranAt = new Date().toISOString();
+    if (sched.actionType === 'http-webhook') {
+      const check = await validatePublicHttpsEndpoint(sched.target);
+      if (!check.ok) {
+        return { id: crypto.randomUUID(), ok: false, detail: check.error, ranAt };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const start = Date.now();
+      try {
+        const resp = await fetch(check.url.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'CTRL-Scheduler/2.0' },
+        });
+        const latencyMs = Date.now() - start;
+        return {
+          id: crypto.randomUUID(),
+          ok: resp.ok,
+          detail: `HTTPS ${resp.status} (${latencyMs}ms)`,
+          ranAt,
+        };
+      } catch {
+        return {
+          id: crypto.randomUUID(),
+          ok: false,
+          detail: 'Endpoint unreachable or timed out.',
+          ranAt,
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return {
+      id: crypto.randomUUID(),
+      ok: true,
+      detail: `Executed ${sched.actionType}: "${sched.target.slice(0, 90)}"`,
+      ranAt,
+    };
+  }
+
+  let schedulerBusy = false;
+  async function tickBackgroundSchedules(): Promise<void> {
+    if (schedulerBusy) return;
+    schedulerBusy = true;
+    try {
+      const schedules = readSchedulesStore();
+      const now = Date.now();
+      let changed = false;
+
+      for (const sched of schedules) {
+        if (!sched.enabled) continue;
+        const dueMs = Date.parse(sched.nextRunAt);
+        if (Number.isNaN(dueMs) || dueMs > now) continue;
+
+        const entry = await executeBackgroundSchedule(sched);
+        sched.lastRunAt = entry.ranAt;
+        sched.nextRunAt = new Date(
+          now + Math.max(1, sched.intervalMinutes) * 60000
+        ).toISOString();
+        sched.runHistory = [entry, ...sched.runHistory].slice(0, 15);
+        changed = true;
+
+        pushToWorkspace(sched.ownerAccountKey, {
+          type: 'scheduler:run',
+          scheduleId: sched.id,
+          name: sched.name,
+          actionType: sched.actionType,
+          target: sched.target,
+          entry,
+        });
+      }
+
+      if (changed) {
+        writeSchedulesStore(schedules);
+      }
+    } finally {
+      schedulerBusy = false;
+    }
+  }
+
+  setInterval(() => {
+    void tickBackgroundSchedules();
+  }, 15000);
+
+  app.get('/api/automation/schedules', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const items = readSchedulesStore().filter(
+      (s) => s.ownerAccountKey === caller.accountKey
+    );
+    res.json({ ok: true, schedules: items });
+  });
+
+  app.post('/api/automation/schedules', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+
+    const name = cleanString(req.body?.name, 100);
+    const description = cleanString(
+      req.body?.description,
+      240,
+      'Runs continuously on CTRL server even when tab is closed.'
+    );
+    const rawAction = cleanString(req.body?.actionType, 30) as BackgroundActionType;
+    const actionType = VALID_BG_ACTIONS.includes(rawAction)
+      ? rawAction
+      : 'ctrl-alert';
+    const target = cleanString(req.body?.target, 400);
+    const intervalMinutes = Math.min(
+      1440,
+      Math.max(1, Math.round(Number(req.body?.intervalMinutes) || 15))
+    );
+
+    if (!name || !target) {
+      res.status(400).json({ ok: false, error: 'Name and target are required.' });
+      return;
+    }
+
+    if (actionType === 'http-webhook') {
+      const check = await validatePublicHttpsEndpoint(target);
+      if (!check.ok) {
+        res.status(400).json({ ok: false, error: check.error });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const sched: StoredBackgroundSchedule = {
+      id: crypto.randomUUID(),
+      ownerAccountKey: caller.accountKey,
+      name,
+      description,
+      actionType,
+      target,
+      intervalMinutes,
+      enabled: true,
+      createdAt: new Date(now).toISOString(),
+      nextRunAt: new Date(now + intervalMinutes * 60000).toISOString(),
+      runHistory: [],
+    };
+
+    const all = readSchedulesStore();
+    writeSchedulesStore([sched, ...all].slice(0, 200));
+    res.json({ ok: true, schedule: sched });
+  });
+
+  app.post(
+    '/api/automation/schedules/:id/toggle',
+    async (req: Request, res: Response) => {
+      const caller = await resolveCallerIdentity(req);
+      if (!caller.ok) {
+        res.status(401).json({ ok: false, error: 'Session identity required.' });
+        return;
+      }
+      const id = cleanString(req.params.id, 80);
+      const all = readSchedulesStore();
+      const target = all.find(
+        (s) => s.id === id && s.ownerAccountKey === caller.accountKey
+      );
+      if (!target) {
+        res.status(404).json({ ok: false, error: 'Schedule not found.' });
+        return;
+      }
+      target.enabled = !target.enabled;
+      if (target.enabled) {
+        target.nextRunAt = new Date(
+          Date.now() + target.intervalMinutes * 60000
+        ).toISOString();
+      }
+      writeSchedulesStore(all);
+      res.json({ ok: true, schedule: target });
+    }
+  );
+
+  app.post(
+    '/api/automation/schedules/:id/run',
+    async (req: Request, res: Response) => {
+      const caller = await resolveCallerIdentity(req);
+      if (!caller.ok) {
+        res.status(401).json({ ok: false, error: 'Session identity required.' });
+        return;
+      }
+      const id = cleanString(req.params.id, 80);
+      const all = readSchedulesStore();
+      const target = all.find(
+        (s) => s.id === id && s.ownerAccountKey === caller.accountKey
+      );
+      if (!target) {
+        res.status(404).json({ ok: false, error: 'Schedule not found.' });
+        return;
+      }
+
+      const entry = await executeBackgroundSchedule(target);
+      target.lastRunAt = entry.ranAt;
+      target.nextRunAt = new Date(
+        Date.now() + target.intervalMinutes * 60000
+      ).toISOString();
+      target.runHistory = [entry, ...target.runHistory].slice(0, 15);
+      writeSchedulesStore(all);
+
+      pushToWorkspace(target.ownerAccountKey, {
+        type: 'scheduler:run',
+        scheduleId: target.id,
+        name: target.name,
+        actionType: target.actionType,
+        target: target.target,
+        entry,
+      });
+
+      res.json({ ok: true, schedule: target, entry });
+    }
+  );
+
+  app.delete(
+    '/api/automation/schedules/:id',
+    async (req: Request, res: Response) => {
+      const caller = await resolveCallerIdentity(req);
+      if (!caller.ok) {
+        res.status(401).json({ ok: false, error: 'Session identity required.' });
+        return;
+      }
+      const id = cleanString(req.params.id, 80);
+      const filtered = readSchedulesStore().filter(
+        (s) => !(s.id === id && s.ownerAccountKey === caller.accountKey)
+      );
+      writeSchedulesStore(filtered);
+      res.json({ ok: true });
+    }
+  );
+
+  // --- INCOMING WEBHOOK TRIGGER GATEWAY ---
+  const VALID_WEBHOOK_ACTIONS: WebhookActionType[] = [
+    'ctrl-alert',
+    'create-task',
+    'create-note',
+  ];
+
+  app.get('/api/automation/hooks', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const items = readHooksStore()
+      .filter((h) => h.ownerAccountKey === caller.accountKey)
+      .map(toPublicHook);
+    res.json({ ok: true, hooks: items });
+  });
+
+  app.post('/api/automation/hooks', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const name = cleanString(req.body?.name, 100);
+    const rawAction = cleanString(req.body?.actionType, 30) as WebhookActionType;
+    const actionType = VALID_WEBHOOK_ACTIONS.includes(rawAction)
+      ? rawAction
+      : 'ctrl-alert';
+
+    if (!name) {
+      res.status(400).json({ ok: false, error: 'Webhook name is required.' });
+      return;
+    }
+
+    const secret = `ctrl_wh_${crypto.randomBytes(20).toString('hex')}`;
+    const hook: StoredWebhookEndpoint = {
+      id: crypto.randomUUID(),
+      ownerAccountKey: caller.accountKey,
+      name,
+      actionType,
+      secretHash: sha256(secret),
+      enabled: true,
+      triggerCount: 0,
+      recentEvents: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    const all = readHooksStore();
+    writeHooksStore([hook, ...all].slice(0, 200));
+    res.json({ ok: true, hook: toPublicHook(hook), secret });
+  });
+
+  app.post('/api/automation/hooks/:id/rotate', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const all = readHooksStore();
+    const target = all.find(
+      (h) => h.id === id && h.ownerAccountKey === caller.accountKey
+    );
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Webhook not found.' });
+      return;
+    }
+    const secret = `ctrl_wh_${crypto.randomBytes(20).toString('hex')}`;
+    target.secretHash = sha256(secret);
+    writeHooksStore(all);
+    res.json({ ok: true, hook: toPublicHook(target), secret });
+  });
+
+  app.post('/api/automation/hooks/:id/toggle', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const all = readHooksStore();
+    const target = all.find(
+      (h) => h.id === id && h.ownerAccountKey === caller.accountKey
+    );
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Webhook not found.' });
+      return;
+    }
+    target.enabled = !target.enabled;
+    writeHooksStore(all);
+    res.json({ ok: true, hook: toPublicHook(target) });
+  });
+
+  app.post('/api/automation/hooks/:id/test', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const all = readHooksStore();
+    const target = all.find(
+      (h) => h.id === id && h.ownerAccountKey === caller.accountKey
+    );
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Webhook not found.' });
+      return;
+    }
+
+    const receivedAt = new Date().toISOString();
+    const customSummary = cleanString(
+      req.body?.message || req.body?.summary,
+      240,
+      `Test event verified for "${target.name}"`
+    );
+
+    const eventEntry: StoredWebhookEvent = {
+      id: crypto.randomUUID(),
+      sourceIp: 'workspace-test',
+      summary: customSummary,
+      receivedAt,
+    };
+
+    target.triggerCount += 1;
+    target.lastTriggeredAt = receivedAt;
+    target.recentEvents = [eventEntry, ...target.recentEvents].slice(0, 15);
+    writeHooksStore(all);
+
+    pushToWorkspace(target.ownerAccountKey, {
+      type: 'webhook:triggered',
+      hookId: target.id,
+      name: target.name,
+      actionType: target.actionType,
+      summary: customSummary,
+      receivedAt,
+    });
+
+    res.json({ ok: true, hook: toPublicHook(target), event: eventEntry });
+  });
+
+  app.delete('/api/automation/hooks/:id', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 80);
+    const filtered = readHooksStore().filter(
+      (h) => !(h.id === id && h.ownerAccountKey === caller.accountKey)
+    );
+    writeHooksStore(filtered);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/hooks/:id', (req: Request, res: Response) => {
+    const id = cleanString(req.params.id, 80);
+    const all = readHooksStore();
+    const target = all.find((h) => h.id === id);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Webhook endpoint not found.' });
+      return;
+    }
+    if (!target.enabled) {
+      res.status(403).json({ ok: false, error: 'Webhook endpoint is paused.' });
+      return;
+    }
+
+    const headerSecret = cleanString(req.headers['x-ctrl-hook-secret'], 140);
+    const bearerSecret = getBearerToken(req);
+    const querySecret = cleanString(req.query.secret, 140);
+    const providedSecret = headerSecret || bearerSecret || querySecret;
+
+    if (!providedSecret || !safeEqualHex(sha256(providedSecret), target.secretHash)) {
+      res.status(401).json({ ok: false, error: 'Invalid or missing webhook secret.' });
+      return;
+    }
+
+    let summary = '';
+    if (req.body && typeof req.body === 'object') {
+      const candidate =
+        (req.body as Record<string, unknown>).message ??
+        (req.body as Record<string, unknown>).event ??
+        (req.body as Record<string, unknown>).title ??
+        (req.body as Record<string, unknown>).status;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        summary = candidate.trim().slice(0, 260);
+      } else {
+        summary = JSON.stringify(req.body).slice(0, 260);
+      }
+    } else if (typeof req.body === 'string') {
+      summary = req.body.trim().slice(0, 260);
+    }
+    if (!summary) {
+      summary = `External POST signal received by "${target.name}"`;
+    }
+
+    const receivedAt = new Date().toISOString();
+    const sourceIp = cleanString(req.ip || req.socket.remoteAddress || 'external', 64);
+    const eventEntry: StoredWebhookEvent = {
+      id: crypto.randomUUID(),
+      sourceIp,
+      summary,
+      receivedAt,
+    };
+
+    target.triggerCount += 1;
+    target.lastTriggeredAt = receivedAt;
+    target.recentEvents = [eventEntry, ...target.recentEvents].slice(0, 15);
+    writeHooksStore(all);
+
+    pushToWorkspace(target.ownerAccountKey, {
+      type: 'webhook:triggered',
+      hookId: target.id,
+      name: target.name,
+      actionType: target.actionType,
+      summary,
+      receivedAt,
+    });
+
+    res.json({
+      ok: true,
+      hookId: target.id,
+      receivedAt,
+      actionType: target.actionType,
+    });
+  });
+
+  // --- SEO CRAWLER ENDPOINTS ---
+  const resolvePublicOrigin = (req: Request): string => {
+    const configured = cleanString(process.env.APP_URL, 200).replace(/\/+$/, '');
+    if (configured) return configured;
+    const proto = cleanString(req.headers['x-forwarded-proto'], 16) || req.protocol || 'https';
+    const host = cleanString(req.headers['x-forwarded-host'] || req.headers.host, 180) || 'localhost:3000';
+    return `${proto}://${host}`;
+  };
+
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    res
+      .type('text/plain')
+      .send(
+        `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\n\nSitemap: ${origin}/sitemap.xml\n`
+      );
+  });
+
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    const today = new Date().toISOString().slice(0, 10);
+    res
+      .type('application/xml')
+      .send(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${origin}/</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`
+      );
+  });
+
+  // --- HEALTH CHECK & GLOBAL ERROR RESILIENCE ---
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // --- VITE MIDDLEWARE (DEV) OR STATIC ASSETS (PROD) ---
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled Express error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: 'Internal server error.' });
+    }
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`CTRL HTTP + WebSocket server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Promise Rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+});
+
+startServer();

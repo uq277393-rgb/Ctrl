@@ -1,0 +1,6 @@
+{
+  "name": "CTRL - Universal Technology Intelligence System",
+  "description": "A personal command center featuring task management, quick notes, a searchable local vault, instant tool launchers, and a 5-phase technology roadmap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

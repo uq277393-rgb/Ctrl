@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated operator profile record stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "providerId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "accountCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "lastLoginAt"]
+    },
+    "WorkspaceState": {
+      "title": "WorkspaceState",
+      "description": "Cross-device synced CTRL workspace document owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tasks": { "type": "array" },
+        "notes": { "type": "array" },
+        "projects": { "type": "array" },
+        "accounts": { "type": "array" },
+        "emails": { "type": "array" },
+        "vaultItems": { "type": "array" },
+        "devices": { "type": "array" },
+        "workflows": { "type": "array" },
+        "connectors": { "type": "array" },
+        "completedModuleIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "tasks",
+        "notes",
+        "projects",
+        "accounts",
+        "emails",
+        "vaultItems",
+        "devices",
+        "workflows",
+        "connectors",
+        "completedModuleIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private operator profile document isolated per authenticated user UID, readable by owner or verified Admin."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceState" },
+      "description": "Cross-device encrypted and structured workspace state isolated per authenticated user UID under docId 'state'."
+    }
+  }
+}

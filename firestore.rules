@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'qzohaib489@gmail.com';
+    }
+
+    function isBoundedMapList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is map);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'providerId', 'accountCreatedAt', 'createdAt', 'lastLoginAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && (!('providerId' in data) || (data.providerId is string && data.providerId.size() <= 40))
+        && (!('accountCreatedAt' in data) || (data.accountCreatedAt is string && data.accountCreatedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidWorkspaceState(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'tasks',
+          'notes',
+          'projects',
+          'accounts',
+          'emails',
+          'vaultItems',
+          'devices',
+          'workflows',
+          'connectors',
+          'completedModuleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'tasks',
+          'notes',
+          'projects',
+          'accounts',
+          'emails',
+          'vaultItems',
+          'devices',
+          'workflows',
+          'connectors',
+          'completedModuleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isBoundedMapList(data.tasks, 120)
+        && isBoundedMapList(data.notes, 120)
+        && isBoundedMapList(data.projects, 60)
+        && isBoundedMapList(data.accounts, 80)
+        && isBoundedMapList(data.emails, 80)
+        && isBoundedMapList(data.vaultItems, 100)
+        && isBoundedMapList(data.devices, 40)
+        && isBoundedMapList(data.workflows, 50)
+        && isBoundedMapList(data.connectors, 50)
+        && data.completedModuleIds is list
+        && data.completedModuleIds.size() <= 30
+        && (data.completedModuleIds.size() == 0 || data.completedModuleIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastLoginAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'providerId', 'accountCreatedAt', 'lastLoginAt']);
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /workspace/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'state' && (isOwner(userId) || isAdmin());
+
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidWorkspaceState(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidWorkspaceState(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tasks',
+            'notes',
+            'projects',
+            'accounts',
+            'emails',
+            'vaultItems',
+            'devices',
+            'workflows',
+            'connectors',
+            'completedModuleIds',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && docId == 'state' && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}
