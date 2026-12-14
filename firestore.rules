@@ -40,10 +40,20 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'lastLoginAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'providerId', 'accountCreatedAt', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'providerId',
+          'accountCreatedAt',
+          'tier',
+          'accountStatus',
+          'membershipUpdatedAt',
+          'createdAt',
+          'lastLoginAt'
+        ])
         && data.uid is string
         && data.uid == userId
-        && data.uid == request.auth.uid
         && isValidId(data.uid)
         && data.displayName is string
         && data.displayName.size() >= 1
@@ -51,9 +61,11 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 160
-        && data.email == request.auth.token.email
         && (!('providerId' in data) || (data.providerId is string && data.providerId.size() <= 40))
         && (!('accountCreatedAt' in data) || (data.accountCreatedAt is string && data.accountCreatedAt.size() <= 64))
+        && (!('tier' in data) || (data.tier is string && data.tier in ['local', 'member']))
+        && (!('accountStatus' in data) || (data.accountStatus is string && data.accountStatus in ['active', 'suspended']))
+        && (!('membershipUpdatedAt' in data) || data.membershipUpdatedAt is timestamp)
         && data.createdAt is timestamp
         && data.lastLoginAt is timestamp;
     }
@@ -109,6 +121,47 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMembershipRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'email',
+          'displayName',
+          'reason',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'email',
+          'displayName',
+          'reason',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == requestId
+        && isValidId(data.id)
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.reason is string
+        && data.reason.size() >= 3
+        && data.reason.size() <= 400
+        && data.status is string
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -116,16 +169,27 @@ service cloud.firestore {
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && (!('tier' in incoming()) || incoming().tier == 'local')
+        && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
+        && !('membershipUpdatedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().lastLoginAt == request.time;
 
       allow update: if isValidId(userId)
-        && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().lastLoginAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'providerId', 'accountCreatedAt', 'lastLoginAt']);
+        && (
+          (isAdmin()
+            && incoming().membershipUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tier', 'accountStatus', 'membershipUpdatedAt']))
+          || (isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().lastLoginAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'providerId', 'accountCreatedAt', 'lastLoginAt']))
+        );
 
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
@@ -165,6 +229,36 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(docId) && docId == 'state' && (isOwner(userId) || isAdmin());
       }
+    }
+
+    match /membershipRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isVerifiedUser()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidMembershipRequest(incoming(), requestId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidMembershipRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
     }
   }
 }

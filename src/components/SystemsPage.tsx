@@ -1,14 +1,31 @@
 import React, { useState } from 'react';
-import { Cpu, Wrench, Code2, Terminal } from 'lucide-react';
+import {
+  Smartphone,
+  Cpu,
+  Wrench,
+  Code2,
+  Terminal,
+  Lock,
+} from 'lucide-react';
 import type {
   InAppViewerTarget,
   ManagedDevice,
+  MembershipTier,
   SystemConnector,
 } from '../types';
+import { MyMobileControlPage } from './MyMobileControlPage';
 import { SystemControlPage } from './SystemControlPage';
 import { ToolsPage } from './ToolsPage';
 import { DeveloperHubPage } from './DeveloperHubPage';
 import { RemoteGatewayPage } from './RemoteGatewayPage';
+import { MembershipLockGate } from './MembershipLockGate';
+
+type SystemsTab =
+  | 'mobile-robot'
+  | 'devices'
+  | 'gateway'
+  | 'connectors'
+  | 'developer';
 
 interface SystemsPageProps {
   devices: ManagedDevice[];
@@ -25,15 +42,21 @@ interface SystemsPageProps {
     latencyMs: number
   ) => void;
   isAdmin: boolean;
+  tier: MembershipTier;
+  localMobileOnlyMode: boolean;
+  isGoogleSignedIn: boolean;
+  deviceRefreshNonce: number;
   adminEmail: string;
   sessionKey: string;
   operatorName: string;
   getAdminToken: () => Promise<string | null>;
   getUserToken: () => Promise<string | null>;
+  getAuthHeaders: () => Promise<Record<string, string>>;
   onAuditEvent?: (action: string, detail: string) => void;
   onOpenInApp?: (target: InAppViewerTarget) => void;
   onComposeEmail?: (recipient: string) => void;
-  initialTab?: 'devices' | 'gateway' | 'connectors' | 'developer';
+  onNavigateMembership: () => void;
+  initialTab?: SystemsTab;
 }
 
 export const SystemsPage: React.FC<SystemsPageProps> = ({
@@ -45,23 +68,61 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
   onDeleteConnector,
   onUpdateConnectorResult,
   isAdmin,
+  tier,
+  localMobileOnlyMode,
+  isGoogleSignedIn,
+  deviceRefreshNonce,
   adminEmail,
   sessionKey,
   operatorName,
   getAdminToken,
   getUserToken,
+  getAuthHeaders,
   onAuditEvent,
   onOpenInApp,
   onComposeEmail,
-  initialTab = 'devices',
+  onNavigateMembership,
+  initialTab = 'mobile-robot',
 }) => {
-  const [tab, setTab] = useState<'devices' | 'gateway' | 'connectors' | 'developer'>(
-    initialTab
-  );
+  const [tab, setTab] = useState<SystemsTab>(initialTab);
+  const proLocked = localMobileOnlyMode && !isAdmin && tier === 'local';
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <div className="hidden sm:block h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[#00E5FF]/25 bg-[#050B14]">
+          <img
+            src="/src/assets/images/ctrl_universal_nexus_1797187966460.jpg"
+            alt="CTRL universal systems nexus connecting mobile, desktop, servers, and APIs"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+        </div>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+            Mobile Robot &amp; Core Systems
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Pair and operate your personal mobile robot &amp; apps, manage local
+            devices, and access SSH, MQTT, and REST API gateways.
+          </p>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0A1322] border border-white/8 w-fit">
+        <button
+          type="button"
+          onClick={() => setTab('mobile-robot')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            tab === 'mobile-robot'
+              ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Smartphone className="h-4 w-4" aria-hidden="true" />
+          <span>My Mobile Robot</span>
+        </button>
+
         <button
           type="button"
           onClick={() => setTab('devices')}
@@ -72,7 +133,7 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
           }`}
         >
           <Cpu className="h-4 w-4" aria-hidden="true" />
-          <span>Device Control</span>
+          <span>Local Device Control</span>
         </button>
 
         <button
@@ -86,6 +147,7 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
         >
           <Terminal className="h-4 w-4" aria-hidden="true" />
           <span>SSH &amp; IoT Gateway</span>
+          {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
         </button>
 
         <button
@@ -112,10 +174,20 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
         >
           <Code2 className="h-4 w-4" aria-hidden="true" />
           <span>Developer &amp; APIs</span>
+          {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
         </button>
       </div>
 
-      {tab === 'devices' ? (
+      {tab === 'mobile-robot' ? (
+        <MyMobileControlPage
+          tier={tier}
+          isGoogleSignedIn={isGoogleSignedIn}
+          deviceRefreshNonce={deviceRefreshNonce}
+          getAuthHeaders={getAuthHeaders}
+          onAuditEvent={onAuditEvent}
+          onUpgradeClick={onNavigateMembership}
+        />
+      ) : tab === 'devices' ? (
         <SystemControlPage
           devices={devices}
           onAddDevice={onAddDevice}
@@ -128,14 +200,30 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
           onComposeEmail={onComposeEmail}
         />
       ) : tab === 'gateway' ? (
-        <RemoteGatewayPage
-          sessionKey={sessionKey}
-          operatorName={operatorName}
-          getUserToken={getUserToken}
-          onAuditEvent={onAuditEvent}
-        />
+        proLocked ? (
+          <MembershipLockGate
+            featureName="SSH & IoT Gateway"
+            description="Live Web-SSH remote Linux server shells and MQTT IoT device bridges require Pro Membership or Admin approval."
+            onUpgradeClick={onNavigateMembership}
+            onMobileControlClick={() => setTab('mobile-robot')}
+          />
+        ) : (
+          <RemoteGatewayPage
+            sessionKey={sessionKey}
+            operatorName={operatorName}
+            getUserToken={getUserToken}
+            onAuditEvent={onAuditEvent}
+          />
+        )
       ) : tab === 'connectors' ? (
         <ToolsPage onOpenInApp={onOpenInApp} />
+      ) : proLocked ? (
+        <MembershipLockGate
+          featureName="Developer & REST APIs"
+          description="Live server-side HTTPS API probing and developer endpoint connectors require Pro Membership."
+          onUpgradeClick={onNavigateMembership}
+          onMobileControlClick={() => setTab('mobile-robot')}
+        />
       ) : (
         <DeveloperHubPage
           connectors={connectors}

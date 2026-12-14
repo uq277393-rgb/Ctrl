@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated operator profile record stored in Firestore.",
+      "description": "Authenticated operator profile record stored in Firestore with admin-managed membership tier and account status.",
       "type": "object",
       "properties": {
         "uid": {
@@ -29,6 +29,20 @@
         "accountCreatedAt": {
           "type": "string",
           "maxLength": 64
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["local", "member"],
+          "maxLength": 20
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "maxLength": 20
+        },
+        "membershipUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "createdAt": {
           "type": "string",
@@ -80,16 +94,69 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MembershipRequest": {
+      "title": "MembershipRequest",
+      "description": "User-submitted request for Pro Membership reviewed by the verified Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "email", "displayName", "reason", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private operator profile document isolated per authenticated user UID, readable by owner or verified Admin."
+      "description": "Private operator profile document isolated per authenticated user UID, readable by owner or verified Admin; membership tier and status writable only by verified Admin."
     },
     "/users/{userId}/workspace/{docId}": {
       "schema": { "$ref": "#/entities/WorkspaceState" },
       "description": "Cross-device encrypted and structured workspace state isolated per authenticated user UID under docId 'state'."
+    },
+    "/membershipRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MembershipRequest" },
+      "description": "Membership upgrade requests created by verified users with initial status 'pending', readable by owner or Admin, and reviewed strictly by verified Admin."
     }
   }
 }

@@ -20,7 +20,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/',
+          id: '/app/',
           name: 'CTRL Universal System',
           short_name: 'CTRL',
           description:
@@ -28,8 +28,12 @@ export default defineConfig(() => {
           theme_color: '#050B14',
           background_color: '#050B14',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: '/app/?launcher=app',
+          scope: '/app/',
+          handle_links: 'not-preferred',
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -89,6 +93,7 @@ export default defineConfig(() => {
         devOptions: {
           enabled: true,
           type: 'module',
+          navigateFallbackAllowlist: [/^\/$/, /^\/app\/?$/],
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

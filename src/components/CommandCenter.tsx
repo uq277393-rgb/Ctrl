@@ -16,9 +16,11 @@ import {
   Sparkles,
   Copy,
   Check,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
+  Lock,
+  Crown,
+  Smartphone,
 } from 'lucide-react';
 import {
   analyzeCtrlInstruction,
@@ -30,12 +32,14 @@ import {
   type MindWorkspaceContext,
 } from '../utils/ctrlMind';
 import type { SystemAlert } from '../utils/dataIntel';
+import { PWAInstallBanner } from './PWAInstallButton';
 import type {
   TaskItem,
   QuickNote,
   NavSection,
   MindSkill,
   MindActionType,
+  MembershipTier,
 } from '../types';
 
 interface CoordinatorOutputEntry {
@@ -55,6 +59,8 @@ interface CoordinatorOutputEntry {
 
 interface CommandCenterProps {
   userName: string;
+  tier: MembershipTier;
+  proLocked: boolean;
   tasks: TaskItem[];
   notes: QuickNote[];
   alerts: SystemAlert[];
@@ -86,6 +92,8 @@ interface CommandCenterProps {
 
 export const CommandCenter: React.FC<CommandCenterProps> = ({
   userName,
+  tier,
+  proLocked,
   tasks,
   notes,
   alerts,
@@ -321,18 +329,44 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
             Good Evening, {userName}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            CTRL Unified Workspace · {formattedDate}
+            CTRL Unified Workspace · {formattedDate} ·{' '}
+            <span className="font-mono text-[#00E5FF]">
+              {tier === 'admin'
+                ? 'Verified Admin'
+                : tier === 'member'
+                  ? 'Pro Member'
+                  : 'Local Free (Mobile Mode)'}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => onNavigate('mind')}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/12 px-3.5 py-2 text-xs sm:text-sm font-medium text-[#00E5FF] hover:bg-[#00E5FF]/20 transition-colors cursor-pointer whitespace-nowrap"
+            onClick={() => onNavigate('systems')}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-4 py-2 text-xs sm:text-sm font-medium text-[#00E5FF] hover:bg-[#00E5FF]/25 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Brain className="h-4 w-4" aria-hidden="true" />
+            <Smartphone className="h-4 w-4" aria-hidden="true" />
+            <span>My Mobile Robot</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('membership')}
+            className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2 text-xs sm:text-sm font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Crown className="h-4 w-4" aria-hidden="true" />
+            <span>{tier === 'local' ? 'Upgrade to Pro' : 'Membership'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('mind')}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:border-[#00E5FF]/50 hover:text-[#00E5FF] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Brain className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
             <span>CTRL Mind</span>
+            {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
           </button>
 
           <button
@@ -342,15 +376,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           >
             <Mail className="h-4 w-4 text-[#7B61FF]" aria-hidden="true" />
             <span>Accounts &amp; Email</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('systems')}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-4 py-2 text-xs sm:text-sm font-medium text-[#00E5FF] hover:bg-[#00E5FF]/25 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Cpu className="h-4 w-4" aria-hidden="true" />
-            <span>Control Mobile &amp; PC</span>
+            {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
           </button>
         </div>
       </section>
@@ -432,6 +458,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           </p>
         </button>
       </section>
+
+      {/* Prominent Download App Banner */}
+      <PWAInstallBanner />
 
       {/* Active Workspace Alerts (real findings only) */}
       {alerts.length > 0 && (

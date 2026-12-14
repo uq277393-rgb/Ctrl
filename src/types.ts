@@ -7,7 +7,8 @@ export type NavSection =
   | 'automation'
   | 'security'
   | 'monitoring'
-  | 'admin-accounts';
+  | 'membership'
+  | 'admin-panel';
 
 export interface TaskItem {
   id: string;
@@ -388,4 +389,155 @@ export interface WebhookTriggerItem {
   createdAt: string;
 }
 
+export type MembershipTier = 'local' | 'member' | 'admin';
+export type AccountGovernanceStatus = 'active' | 'suspended';
+export type MembershipPlanId =
+  | 'free_local'
+  | 'personal_monthly'
+  | 'personal_yearly'
+  | 'company_monthly'
+  | 'company_yearly'
+  | 'admin_verified';
+export type BillingCycle = 'none' | 'monthly' | 'yearly';
+export type CustomerSegment = 'local' | 'company';
+
+export interface SiteGovernanceConfig {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  localMobileOnlyMode: boolean;
+  allowOperatorLogins: boolean;
+  broadcastMessage: string;
+  updatedAt: string;
+}
+
+export interface MembershipRequestRecord {
+  id: string;
+  ownerAccountKey: string;
+  displayName: string;
+  email?: string;
+  planId?: MembershipPlanId;
+  planLabel?: string;
+  customerSegment?: CustomerSegment;
+  billingCycle?: BillingCycle;
+  pricePkr?: number;
+  organizationName?: string;
+  paymentReference?: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  updatedAt: string;
+  resolvedBy?: string;
+}
+
+export interface MembershipCodeSummary {
+  id: string;
+  label: string;
+  planId?: MembershipPlanId;
+  maxUses: number;
+  usedCount: number;
+  revoked: boolean;
+  expiresAt: string;
+  expired: boolean;
+  createdAt: string;
+}
+
+export interface MembershipStatusPayload {
+  tier: MembershipTier;
+  status: AccountGovernanceStatus;
+  source: string;
+  accountKey: string;
+  isAdmin: boolean;
+  strongAuth: boolean;
+  planId?: MembershipPlanId;
+  planName?: string;
+  customerSegment?: CustomerSegment;
+  billingCycle?: BillingCycle;
+  pricePkr?: number;
+  maxDevices?: number;
+  organizationName?: string;
+  expiresAt?: string;
+  siteConfig: SiteGovernanceConfig;
+  myRequests: MembershipRequestRecord[];
+}
+
+export type MobileAppCategory =
+  | 'Social'
+  | 'Media'
+  | 'Communication'
+  | 'Utility'
+  | 'Browser'
+  | 'Custom';
+
+export interface MobileAppEntry {
+  id: string;
+  name: string;
+  packageOrUri: string;
+  category: MobileAppCategory;
+  platform: string;
+  source: 'preset' | 'user' | 'android-bridge';
+}
+
+export type MobileRemoteCommandType =
+  | 'alert'
+  | 'vibrate'
+  | 'open-url'
+  | 'clipboard-push'
+  | 'launch-app'
+  | 'ring-siren'
+  | 'screen-flash'
+  | 'request-location';
+
+export interface MobileDeviceCommandRecord {
+  id: string;
+  type: MobileRemoteCommandType;
+  title: string;
+  payload: string;
+  status: 'queued' | 'delivered' | 'executed';
+  createdAt: string;
+  executedAt?: string;
+}
+
+export interface PairedDeviceRecord {
+  id: string;
+  ownerAccountKey: string;
+  ownerName: string;
+  ownerEmail?: string;
+  deviceName: string;
+  kind: DeviceKind;
+  platform: string;
+  cpuCores: string;
+  memoryInfo: string;
+  viewport: string;
+  battery: string;
+  networkInfo?: string;
+  locked: boolean;
+  strictConfirm: boolean;
+  apps: MobileAppEntry[];
+  lastLocation?: {
+    lat: number;
+    lng: number;
+    accuracy: number;
+    updatedAt: string;
+  };
+  enrolledAt: string;
+  lastSeen: string;
+  isOnline: boolean;
+  commands: MobileDeviceCommandRecord[];
+}
+
+export interface DeviceSecurityEvent {
+  id: string;
+  type:
+    | 'pair-pin-failed'
+    | 'pair-lockout'
+    | 'cross-account-blocked'
+    | 'locked-command-blocked'
+    | 'device-revoked'
+    | 'account-suspended'
+    | 'membership-changed';
+  actorKey: string;
+  detail: string;
+  sourceIp: string;
+  createdAt: string;
+}
 

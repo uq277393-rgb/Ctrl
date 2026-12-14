@@ -23,16 +23,36 @@ import type {
   AdminAccountRecord,
   AdminAccountWorkspaceSnapshot,
   InAppViewerTarget,
+  MembershipPlanId,
 } from '../types';
 import {
   fetchAllUsersFromFirestore,
   type FirestoreUserProfileRecord,
 } from '../firebase';
 
+export interface AccountGovernanceEntry {
+  tier: 'local' | 'member';
+  status: 'active' | 'suspended';
+  planId?: MembershipPlanId;
+  organizationName?: string;
+  pricePkr?: number;
+  expiresAt?: string;
+  source?: string;
+}
+
 interface AdminAccountsPageProps {
   adminEmail: string;
   getAdminToken: () => Promise<string | null>;
   onOpenInApp?: (target: InAppViewerTarget) => void;
+  memberships?: Record<string, AccountGovernanceEntry>;
+  onChangeMembership?: (
+    accountKey: string,
+    uid: string | undefined,
+    tier: 'local' | 'member',
+    status: 'active' | 'suspended',
+    planId?: MembershipPlanId,
+    organizationName?: string
+  ) => Promise<void>;
 }
 
 type InspectorTab = 'overview' | 'accounts-emails' | 'work' | 'systems-logs';
@@ -141,6 +161,8 @@ export const AdminAccountsPage: React.FC<AdminAccountsPageProps> = ({
   adminEmail,
   getAdminToken,
   onOpenInApp,
+  memberships,
+  onChangeMembership,
 }) => {
   const [accounts, setAccounts] = useState<AdminAccountRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -436,9 +458,31 @@ export const AdminAccountsPage: React.FC<AdminAccountsPageProps> = ({
                         >
                           {acc.authMode === 'google' ? 'Google Auth' : 'Local Operator'}
                         </span>
-                        <span className="tabular-nums">
-                          Created {formatDateOnly(acc.accountCreatedAt)}
-                        </span>
+                        {(() => {
+                          const govKey = acc.uid ? `fb_${acc.uid}` : acc.accountKey;
+                          const gov = memberships?.[govKey];
+                          if (gov?.status === 'suspended') {
+                            return <span className="font-mono text-rose-400">SUSPENDED</span>;
+                          }
+                          if (gov?.tier === 'member') {
+                            return (
+                              <span className="font-mono text-emerald-400">
+                                {gov.planId === 'company_yearly'
+                                  ? 'CO · 50k/yr'
+                                  : gov.planId === 'company_monthly'
+                                    ? 'CO · 5k/mo'
+                                    : gov.planId === 'personal_yearly'
+                                      ? 'PRO · 25k/yr'
+                                      : 'PRO · 1,299/mo'}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="tabular-nums">
+                              Created {formatDateOnly(acc.accountCreatedAt)}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </button>
                   </li>
@@ -489,7 +533,106 @@ export const AdminAccountsPage: React.FC<AdminAccountsPageProps> = ({
 
                 {selectedAccount.email?.toLowerCase() !==
                   adminEmail.toLowerCase() && (
-                  <div className="shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onChangeMembership && (() => {
+                      const govKey = selectedAccount.uid
+                        ? `fb_${selectedAccount.uid}`
+                        : selectedAccount.accountKey;
+                      const gov = memberships?.[govKey];
+                      const curTier = gov?.tier || 'local';
+                      const curPlanId: MembershipPlanId =
+                        curTier === 'member'
+                          ? gov?.planId || 'personal_monthly'
+                          : 'free_local';
+                      const curStatus = gov?.status || 'active';
+                      return (
+                        <>
+                          <select
+                            aria-label="Select membership plan for user"
+                            value={curPlanId}
+                            onChange={(e) => {
+                              const nextPlan = e.target.value as MembershipPlanId;
+                              const nextTier =
+                                nextPlan === 'free_local' ? 'local' : 'member';
+                              void onChangeMembership(
+                                govKey,
+                                selectedAccount.uid,
+                                nextTier,
+                                curStatus,
+                                nextPlan,
+                                gov?.organizationName
+                              );
+                            }}
+                            className="rounded-xl border border-[#00E5FF]/35 bg-[#07101F] px-3 py-2 text-xs font-medium text-[#00E5FF] outline-none cursor-pointer"
+                          >
+                            <option value="free_local">
+                              OFF · Local Free (Mobile Only)
+                            </option>
+                            <option value="personal_monthly">
+                              ON · Personal Pro (1,299/mo)
+                            </option>
+                            <option value="personal_yearly">
+                              ON · Personal Pro (25k/yr)
+                            </option>
+                            <option value="company_monthly">
+                              ON · Company Enterprise (5k/mo)
+                            </option>
+                            <option value="company_yearly">
+                              ON · Company Enterprise (50k/yr)
+                            </option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onChangeMembership(
+                                govKey,
+                                selectedAccount.uid,
+                                curTier === 'member' ? 'local' : 'member',
+                                curStatus,
+                                curTier === 'member'
+                                  ? 'free_local'
+                                  : 'personal_monthly',
+                                gov?.organizationName
+                              )
+                            }
+                            className={`rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                              curTier === 'member'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-[#00E5FF]/40 bg-[#00E5FF]/15 text-[#00E5FF]'
+                            }`}
+                          >
+                            {curTier === 'member'
+                              ? 'Membership ON (Turn OFF)'
+                              : 'Turn Membership ON'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onChangeMembership(
+                                govKey,
+                                selectedAccount.uid,
+                                curTier,
+                                curStatus === 'suspended' ? 'active' : 'suspended',
+                                curPlanId,
+                                gov?.organizationName
+                              )
+                            }
+                            className={`rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                              curStatus === 'suspended'
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                                : 'border-white/10 bg-[#07101F] text-slate-300 hover:border-amber-500/40 hover:text-amber-300'
+                            }`}
+                          >
+                            {curStatus === 'suspended'
+                              ? 'Suspended (Activate)'
+                              : 'Suspend Account'}
+                          </button>
+                        </>
+                      );
+                    })()}
+
                     {confirmDeleteKey === selectedAccount.accountKey ? (
                       <div className="flex items-center gap-2">
                         <button

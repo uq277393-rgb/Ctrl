@@ -109,14 +109,24 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-            Projects Workspace
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Manage active projects, track milestones, monitor completion, and
-            launch linked repositories.
-          </p>
+        <div className="flex items-center gap-4">
+          <div className="hidden sm:block h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[#00E5FF]/25 bg-[#050B14]">
+            <img
+              src="/src/assets/images/ctrl_projects_blueprint_1797273650079.jpg"
+              alt="CTRL futuristic holographic projects architecture blueprint"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          </div>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              Projects Workspace
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Manage active projects, track milestones, monitor completion, and
+              launch linked repositories.
+            </p>
+          </div>
         </div>
 
         <button
@@ -323,21 +333,31 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
 
       {/* Projects List */}
       {filteredProjects.length === 0 ? (
-        <div className="ctrl-glass rounded-2xl p-12 text-center space-y-2">
-          <FolderKanban
-            className="h-8 w-8 text-[#00E5FF] mx-auto"
-            aria-hidden="true"
-          />
-          <p className="text-sm font-medium text-slate-200">
-            {projects.length === 0
-              ? 'No projects created yet.'
-              : 'No projects match your filter.'}
-          </p>
-          <p className="text-xs text-slate-400">
-            Click &quot;New Project&quot; above or type{' '}
-            <code className="text-[#00E5FF]">project App Launch</code> in the
-            Command Center.
-          </p>
+        <div className="ctrl-glass rounded-2xl p-8 sm:p-10 text-center space-y-4">
+          <div className="mx-auto w-full max-w-xs overflow-hidden rounded-xl border border-[#00E5FF]/20 bg-[#050B14]">
+            <img
+              src="/src/assets/images/ctrl_projects_blueprint_1797273650079.jpg"
+              alt="Future project blueprint visualization"
+              referrerPolicy="no-referrer"
+              className="h-36 w-full object-cover opacity-90"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <FolderKanban
+              className="h-6 w-6 text-[#00E5FF] mx-auto"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-medium text-slate-200">
+              {projects.length === 0
+                ? 'No projects created yet.'
+                : 'No projects match your filter.'}
+            </p>
+            <p className="text-xs text-slate-400">
+              Click &quot;New Project&quot; above or type{' '}
+              <code className="text-[#00E5FF]">project App Launch</code> in the
+              Command Center.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">

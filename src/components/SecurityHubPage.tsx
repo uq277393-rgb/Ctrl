@@ -50,6 +50,26 @@ export const SecurityHubPage: React.FC<SecurityHubPageProps> = ({
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <div className="hidden sm:block h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[#00E5FF]/25 bg-[#050B14]">
+          <img
+            src="/src/assets/images/ctrl_security_vault_1797273652319.jpg"
+            alt="CTRL zero-knowledge security shield and cryptographic vault"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+        </div>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+            Security &amp; Defense Hub
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Zero-knowledge AES-256 vault, cryptographic analyzer, and defensive
+            cyber labs.
+          </p>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0A1322] border border-white/8 w-fit">
         <button
           type="button"

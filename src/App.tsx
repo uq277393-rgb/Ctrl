@@ -14,8 +14,12 @@ import {
   Workflow,
   Shield,
   Activity,
-  Users,
+  Crown,
+  ShieldCheck,
+  Lock,
+  Megaphone,
   LogOut,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   auth,
@@ -61,6 +65,7 @@ import type {
   MindActionType,
   MindSkill,
   InAppViewerTarget,
+  MembershipStatusPayload,
 } from './types';
 import { LoginModal } from './components/LoginModal';
 import { TopBar, type TopSearchCandidate } from './components/TopBar';
@@ -75,14 +80,31 @@ import { SecurityHubPage } from './components/SecurityHubPage';
 import { MonitoringPage } from './components/MonitoringPage';
 import { EnrollDeviceView } from './components/EnrollDeviceView';
 import { InAppViewerModal } from './components/InAppViewerModal';
-import { AdminAccountsPage } from './components/AdminAccountsPage';
+import { MembershipPage } from './components/MembershipPage';
+import { MembershipLockGate } from './components/MembershipLockGate';
+import { AdminControlCenterPage } from './components/AdminControlCenterPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { SplashScreen } from './components/SplashScreen';
+
+const PRO_LOCKED_SECTIONS: NavSection[] = [
+  'mind',
+  'projects',
+  'comms',
+  'automation',
+  'security',
+  'monitoring',
+];
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   {
     id: 'dashboard',
     label: 'Command Center',
     icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'systems',
+    label: 'Mobile & Systems',
+    icon: <Cpu className="h-4 w-4" aria-hidden="true" />,
   },
   {
     id: 'mind',
@@ -98,11 +120,6 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
     id: 'comms',
     label: 'Accounts & Email',
     icon: <Mail className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    id: 'systems',
-    label: 'Core Systems',
-    icon: <Cpu className="h-4 w-4" aria-hidden="true" />,
   },
   {
     id: 'automation',
@@ -180,6 +197,10 @@ const SECTION_COMMANDS: Record<string, NavSection> = {
   monitor: 'monitoring',
   logs: 'monitoring',
   audit: 'monitoring',
+  membership: 'membership',
+  upgrade: 'membership',
+  pro: 'membership',
+  admin: 'admin-panel',
 };
 
 function createId(): string {
@@ -227,7 +248,66 @@ export default function App() {
     []
   );
 
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('pair') || params.get('enroll')) return false;
+    const standaloneMedia =
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
+      window.matchMedia?.('(display-mode: minimal-ui)')?.matches;
+    const iosStandalone =
+      (window.navigator as unknown as { standalone?: boolean }).standalone ===
+      true;
+    const launcherFlag = params.get('launcher') === 'app';
+    return Boolean(standaloneMedia || iosStandalone || launcherFlag);
+  });
+  const [activeSection, _setActiveSection] = useState<NavSection>('dashboard');
+  const [navHistory, setNavHistory] = useState<NavSection[]>([]);
+  const activeSectionRef = useRef<NavSection>('dashboard');
+  const navHistoryRef = useRef<NavSection[]>([]);
+
+  const setActiveSection = useCallback((next: NavSection) => {
+    const prev = activeSectionRef.current;
+    if (prev === next) return;
+    const nextHist = [...navHistoryRef.current.slice(-19), prev];
+    navHistoryRef.current = nextHist;
+    activeSectionRef.current = next;
+    setNavHistory(nextHist);
+    _setActiveSection(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.pushState({ ctrlSection: next }, '');
+      } catch {
+        // Ignore sandbox history errors
+      }
+    }
+  }, []);
+
+  const handleGoBack = useCallback(() => {
+    const hist = navHistoryRef.current;
+    if (hist.length > 0) {
+      const previous = hist[hist.length - 1];
+      const nextHist = hist.slice(0, -1);
+      navHistoryRef.current = nextHist;
+      activeSectionRef.current = previous;
+      setNavHistory(nextHist);
+      _setActiveSection(previous);
+      if (previous !== 'security') setSelectedCourseId(null);
+      return;
+    }
+    activeSectionRef.current = 'dashboard';
+    _setActiveSection('dashboard');
+    setSelectedCourseId(null);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      handleGoBack();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleGoBack]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [emailDraftSeed, setEmailDraftSeed] = useState<{
     to: string;
@@ -242,12 +322,38 @@ export default function App() {
   const [inAppTarget, setInAppTarget] = useState<InAppViewerTarget | null>(null);
   const [mailRefreshNonce, setMailRefreshNonce] = useState(0);
   const [scheduleRefreshNonce, setScheduleRefreshNonce] = useState(0);
+  const [deviceRefreshNonce, setDeviceRefreshNonce] = useState(0);
+  const [operatorToken, setOperatorToken] = useState<string>('');
+  const operatorTokenRef = useRef<string>('');
+  operatorTokenRef.current = operatorToken;
+  const [broadcastDismissed, setBroadcastDismissed] = useState(false);
+  const [membershipStatus, setMembershipStatus] =
+    useState<MembershipStatusPayload>({
+      tier: 'local',
+      status: 'active',
+      source: 'default',
+      accountKey: '',
+      isAdmin: false,
+      strongAuth: false,
+      siteConfig: {
+        maintenanceMode: false,
+        maintenanceMessage:
+          'CTRL is undergoing scheduled Admin maintenance. Only Verified Admin has full control.',
+        localMobileOnlyMode: true,
+        allowOperatorLogins: true,
+        broadcastMessage: '',
+        updatedAt: '',
+      },
+      myRequests: [],
+    });
+
   const cloudHydratedUidRef = useRef<string | null>(null);
   const initialSessionKey = useMemo(() => createId(), []);
   const [sessionKey] = useLocalStorage<string>('ctrl_session_key', initialSessionKey);
   const [enrollToken, setEnrollToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    const raw = new URLSearchParams(window.location.search).get('enroll');
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('pair') || params.get('enroll');
     return raw && raw.trim() ? raw.trim() : null;
   });
 
@@ -316,6 +422,11 @@ export default function App() {
   }, [setUserName]);
 
   const isAdmin = authReady && isAdminUser(firebaseUser);
+  const effectiveTier = isAdmin ? 'admin' : membershipStatus.tier;
+  const proLocked =
+    membershipStatus.siteConfig.localMobileOnlyMode &&
+    !isAdmin &&
+    effectiveTier === 'local';
 
   const getAdminToken = useCallback(async () => {
     if (!firebaseUser || !isAdminUser(firebaseUser)) return null;
@@ -323,9 +434,97 @@ export default function App() {
   }, [firebaseUser]);
 
   const getUserToken = useCallback(async () => {
-    if (!firebaseUser) return null;
-    return firebaseUser.getIdToken();
+    if (firebaseUser) return firebaseUser.getIdToken();
+    return operatorTokenRef.current || null;
   }, [firebaseUser]);
+
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {
+      'X-CTRL-Session': sessionKey,
+      'X-CTRL-Name':
+        userName ||
+        firebaseUser?.displayName ||
+        firebaseUser?.email?.split('@')[0] ||
+        'Operator',
+    };
+    if (firebaseUser) {
+      const token = await firebaseUser.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } else if (operatorTokenRef.current) {
+      headers['X-CTRL-Operator-Token'] = operatorTokenRef.current;
+      headers.Authorization = `Bearer ${operatorTokenRef.current}`;
+    }
+    return headers;
+  }, [firebaseUser, sessionKey, userName]);
+
+  const refreshMembershipStatus = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/membership/status', { headers });
+      if (!res.ok) return;
+      const data = (await res.json()) as Partial<MembershipStatusPayload> & {
+        ok?: boolean;
+      };
+      if (data.ok && data.siteConfig) {
+        setMembershipStatus({
+          tier: data.tier || 'local',
+          status: data.status || 'active',
+          source: data.source || 'default',
+          accountKey: data.accountKey || '',
+          isAdmin: Boolean(data.isAdmin),
+          strongAuth: Boolean(data.strongAuth),
+          planId: data.planId,
+          planName: data.planName,
+          customerSegment: data.customerSegment,
+          billingCycle: data.billingCycle,
+          pricePkr: data.pricePkr,
+          maxDevices: data.maxDevices,
+          organizationName: data.organizationName,
+          expiresAt: data.expiresAt,
+          siteConfig: data.siteConfig,
+          myRequests: Array.isArray(data.myRequests) ? data.myRequests : [],
+        });
+      }
+    } catch {
+      // Offline fallback remains clean
+    }
+  }, [getAuthHeaders]);
+
+  // Mint an in-memory HMAC operator token for local users (never stored in localStorage)
+  useEffect(() => {
+    if (!userName || firebaseUser || operatorToken) return;
+    let cancelled = false;
+    fetch('/api/session/operator', { method: 'POST' })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          operatorToken?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (res.ok && data.ok && data.operatorToken) {
+          operatorTokenRef.current = data.operatorToken;
+          setOperatorToken(data.operatorToken);
+        } else if (res.status === 403 && data.error) {
+          setAlertMessage(data.error);
+        }
+      })
+      .catch(() => {
+        // Retry on next state update
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userName, firebaseUser, operatorToken]);
+
+  useEffect(() => {
+    if (!userName && !firebaseUser) return;
+    void refreshMembershipStatus();
+  }, [userName, firebaseUser, operatorToken, refreshMembershipStatus]);
+
+  useEffect(() => {
+    setBroadcastDismissed(false);
+  }, [membershipStatus.siteConfig.broadcastMessage]);
 
   const handleLogin = useCallback(
     (name: string) => {
@@ -360,9 +559,11 @@ export default function App() {
   const handleLogout = useCallback(() => {
     void signOut(auth);
     setUserName('');
+    setOperatorToken('');
+    operatorTokenRef.current = '';
     setActiveSection('dashboard');
     setSelectedCourseId(null);
-  }, [setUserName]);
+  }, [setUserName, setActiveSection]);
 
   // Projects handlers
   const handleAddProject = useCallback(
@@ -1415,13 +1616,15 @@ export default function App() {
       }
 
       if (SECTION_COMMANDS[normalized]) {
-        setActiveSection(SECTION_COMMANDS[normalized]);
-        if (SECTION_COMMANDS[normalized] !== 'security') {
+        const nextSec = SECTION_COMMANDS[normalized];
+        if (nextSec === 'admin-panel' && !isAdmin) return;
+        setActiveSection(nextSec);
+        if (nextSec !== 'security') {
           setSelectedCourseId(null);
         }
         appendAuditLog(
           'Intelligence',
-          `Navigated to ${SECTION_COMMANDS[normalized]}`,
+          `Navigated to ${nextSec}`,
           `Command bar input: "${trimmed}"`
         );
         return;
@@ -1508,13 +1711,15 @@ export default function App() {
     const timer = window.setTimeout(async () => {
       if (cancelled) return;
       try {
-        const token = firebaseUser ? await getUserToken() : null;
+        const token = firebaseUser ? await firebaseUser.getIdToken() : null;
         if (cancelled) return;
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
         };
         if (token) {
           headers.Authorization = `Bearer ${token}`;
+        } else if (operatorTokenRef.current) {
+          headers['X-CTRL-Operator-Token'] = operatorTokenRef.current;
         }
         await fetch('/api/account/sync', {
           method: 'POST',
@@ -1690,7 +1895,7 @@ export default function App() {
 
     const connectWs = async () => {
       if (cancelled || typeof window === 'undefined') return;
-      const token = firebaseUser ? await getUserToken() : null;
+      const token = firebaseUser ? await firebaseUser.getIdToken() : null;
       if (cancelled) return;
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1701,6 +1906,7 @@ export default function App() {
           JSON.stringify({
             type: 'workspace-auth',
             token: token || undefined,
+            operatorToken: !token ? operatorTokenRef.current || undefined : undefined,
             sessionKey,
           })
         );
@@ -1710,7 +1916,9 @@ export default function App() {
         try {
           const msg = JSON.parse(String(event.data)) as {
             type?: string;
-            message?: { fromName?: string; fromAddress?: string; subject?: string };
+            message?:
+              | string
+              | { fromName?: string; fromAddress?: string; subject?: string };
             name?: string;
             actionType?: string;
             target?: string;
@@ -1718,7 +1926,23 @@ export default function App() {
             entry?: { ok?: boolean; detail?: string };
           };
 
-          if (msg.type === 'mail:received' && msg.message) {
+          if (msg.type === 'membership:updated') {
+            void refreshMembershipStatus();
+            setAlertMessage(
+              'Your CTRL Membership status was updated.'
+            );
+          } else if (msg.type === 'site:broadcast') {
+            void refreshMembershipStatus();
+            if (typeof msg.message === 'string' && msg.message.trim()) {
+              setAlertMessage(`Admin Notice: ${msg.message}`);
+            }
+          } else if (msg.type === 'device:updated') {
+            setDeviceRefreshNonce((n) => n + 1);
+          } else if (
+            msg.type === 'mail:received' &&
+            msg.message &&
+            typeof msg.message === 'object'
+          ) {
             setMailRefreshNonce((n) => n + 1);
             const sender =
               msg.message.fromName || msg.message.fromAddress || 'CTRL Mail';
@@ -1812,8 +2036,9 @@ export default function App() {
   }, [
     userName,
     firebaseUser,
+    operatorToken,
     sessionKey,
-    getUserToken,
+    refreshMembershipStatus,
     appendAuditLog,
     setTasks,
     setNotes,
@@ -1825,14 +2050,40 @@ export default function App() {
         ? [
             ...NAV_ITEMS,
             {
-              id: 'admin-accounts' as NavSection,
-              label: 'Accounts Directory',
-              icon: <Users className="h-4 w-4" aria-hidden="true" />,
+              id: 'admin-panel' as NavSection,
+              label: 'Admin Panel',
+              icon: <ShieldCheck className="h-4 w-4" aria-hidden="true" />,
             },
           ]
-        : NAV_ITEMS,
+        : [
+            ...NAV_ITEMS,
+            {
+              id: 'membership' as NavSection,
+              label: 'Membership',
+              icon: <Crown className="h-4 w-4" aria-hidden="true" />,
+            },
+          ],
     [isAdmin]
   );
+
+  if (showSplash) {
+    return (
+      <SplashScreen
+        onComplete={() => {
+          setShowSplash(false);
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('launcher')) {
+              url.searchParams.delete('launcher');
+              const cleanUrl =
+                url.pathname + (url.search ? url.search : '') + url.hash;
+              window.history.replaceState({}, '', cleanUrl);
+            }
+          }
+        }}
+      />
+    );
+  }
 
   if (enrollToken) {
     return (
@@ -1873,7 +2124,20 @@ export default function App() {
         searchCandidates={searchCandidates}
         onCommandSearch={handleCommandSearch}
         onSelectSearchCandidate={handleSelectSearchCandidate}
-        onGoogleLogin={handleGoogleLogin}
+        onGoogleLogin={async () => {
+          try {
+            await handleGoogleLogin();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err || '');
+            if (msg.includes('unauthorized-domain')) {
+              setAlertMessage(
+                `Authorize domain "${window.location.hostname}" in Firebase Authentication → Authorized domains to complete Google sign-in.`
+              );
+            } else {
+              setAlertMessage(msg || 'Google sign-in was cancelled or blocked.');
+            }
+          }
+        }}
         onLogout={handleLogout}
         onLogoClick={() => {
           setActiveSection('dashboard');
@@ -1889,6 +2153,8 @@ export default function App() {
         <div className="flex items-center gap-2 min-w-max">
           {visibleNavItems.map((item) => {
             const isActive = activeSection === item.id;
+            const itemLocked =
+              proLocked && PRO_LOCKED_SECTIONS.includes(item.id);
             return (
               <button
                 key={item.id}
@@ -1905,11 +2171,33 @@ export default function App() {
               >
                 {item.icon}
                 <span>{item.label}</span>
+                {itemLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
               </button>
             );
           })}
         </div>
       </nav>
+
+      {/* Global Admin Broadcast Banner */}
+      {membershipStatus.siteConfig.broadcastMessage && !broadcastDismissed && (
+        <div className="relative z-10 border-b border-[#7B61FF]/35 bg-[#7B61FF]/15 px-4 py-2.5 text-xs text-slate-100">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Megaphone className="h-4 w-4 shrink-0 text-[#00E5FF]" />
+              <span className="truncate font-medium">
+                {membershipStatus.siteConfig.broadcastMessage}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBroadcastDismissed(true)}
+              className="text-slate-300 hover:text-white shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Workspace Body */}
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 gap-8 px-4 sm:px-6 py-6 sm:py-8">
@@ -1922,6 +2210,8 @@ export default function App() {
             <nav className="ctrl-glass rounded-2xl p-2.5 space-y-1">
               {visibleNavItems.map((item) => {
                 const isActive = activeSection === item.id;
+                const itemLocked =
+                  proLocked && PRO_LOCKED_SECTIONS.includes(item.id);
                 return (
                   <button
                     key={item.id}
@@ -1931,14 +2221,22 @@ export default function App() {
                       if (item.id !== 'security') setSelectedCourseId(null);
                     }}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       isActive
                         ? 'bg-gradient-to-r from-[#00E5FF]/15 to-[#7B61FF]/15 text-[#00E5FF] border border-[#00E5FF]/30'
                         : 'text-slate-400 hover:bg-white/[0.04] hover:text-white border border-transparent'
                     }`}
                   >
-                    {item.icon}
-                    <span>{item.label}</span>
+                    <span className="flex items-center gap-3 min-w-0">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {itemLocked && (
+                      <Lock
+                        className="h-3.5 w-3.5 shrink-0 text-[#7B61FF]"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -1947,7 +2245,11 @@ export default function App() {
             <div className="ctrl-glass rounded-2xl p-4 space-y-3">
               <div>
                 <p className="text-xs text-slate-400">
-                  {isAdmin ? 'Verified Admin' : 'Authorized Operator'}
+                  {isAdmin
+                    ? 'Verified Admin'
+                    : effectiveTier === 'member'
+                      ? 'Pro Member'
+                      : 'Local Free Tier'}
                 </p>
                 <p className="mt-0.5 text-sm font-semibold text-white truncate">
                   {userName || firebaseUser?.displayName || 'Operator'}
@@ -1974,159 +2276,308 @@ export default function App() {
         </aside>
 
         {/* Main Content Viewport */}
-        <main className="min-w-0 flex-1">
-          {activeSection === 'dashboard' && (
-            <CommandCenter
-              userName={userName}
-              tasks={tasks}
-              notes={notes}
-              alerts={analytics.alerts}
-              mindSkills={activeMindSkills}
-              workspace={workspaceContext}
-              projectsCount={projects.length}
-              accountsCount={accounts.length}
-              emailsCount={emails.length}
-              devicesCount={devices.length}
-              workflowsCount={workflows.length}
-              onNavigate={setActiveSection}
-              onExecuteInstruction={handleExecuteInstruction}
-              onExecuteMindAction={handleExecuteMindAction}
-              onLearnMindCandidate={handleLearnMindCandidate}
-              onAddTask={handleAddTask}
-              onToggleTask={handleToggleTask}
-              onDeleteTask={handleDeleteTask}
-              onAddNote={handleAddNote}
-              onDeleteNote={handleDeleteNote}
-            />
-          )}
+        <main className="min-w-0 flex-1 space-y-5">
+          {/* Universal Back Button & Breadcrumb Bar on Every Page */}
+          <div className="flex items-center justify-between gap-3 border-b border-white/8 pb-3">
+            <button
+              type="button"
+              onClick={handleGoBack}
+              disabled={activeSection === 'dashboard' && navHistory.length === 0}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#0A1322]/90 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-45 disabled:cursor-default transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {navHistory.length > 0
+                  ? `Back to ${
+                      visibleNavItems.find(
+                        (n) => n.id === navHistory[navHistory.length - 1]
+                      )?.label || 'Previous'
+                    }`
+                  : activeSection !== 'dashboard'
+                    ? 'Back to Command Center'
+                    : 'Command Center'}
+              </span>
+            </button>
 
-          {activeSection === 'mind' && (
-            <CtrlMindPage
-              workspace={workspaceContext}
-              isAdmin={isAdmin}
-              getAdminToken={getAdminToken}
-              incomingPrompt={incomingMindPrompt}
-              onClearIncomingPrompt={() => setIncomingMindPrompt(null)}
-              onSkillsChanged={() => void refreshMindSkills()}
-              onExecuteMindAction={handleExecuteMindAction}
-              onAuditEvent={(action, detail) =>
-                appendAuditLog('Intelligence', action, detail)
-              }
-            />
-          )}
+            <span className="text-[11px] font-mono text-slate-400 truncate">
+              CTRL /{' '}
+              <span className="text-[#00E5FF]">
+                {activeSection === 'admin-panel'
+                  ? 'Admin Panel'
+                  : visibleNavItems.find((n) => n.id === activeSection)?.label ||
+                    'Workspace'}
+              </span>
+            </span>
+          </div>
 
-          {activeSection === 'projects' && (
-            <ProjectsPage
-              projects={projects}
-              onAddProject={handleAddProject}
-              onUpdateStatus={handleUpdateProjectStatus}
-              onDeleteProject={handleDeleteProject}
-              onAddMilestone={handleAddMilestone}
-              onToggleMilestone={handleToggleMilestone}
-              onDeleteMilestone={handleDeleteMilestone}
-              onOpenInApp={setInAppTarget}
-            />
-          )}
+          {membershipStatus.status === 'suspended' && !isAdmin ? (
+            <div className="ctrl-glass rounded-2xl p-8 text-center border border-rose-500/40 max-w-xl mx-auto space-y-4">
+              <Lock className="h-10 w-10 text-rose-400 mx-auto" />
+              <h2 className="text-xl font-semibold text-white">
+                Account Suspended by CTRL Admin
+              </h2>
+              <p className="text-sm text-slate-300">
+                Your session has been paused by the platform administrator.
+                Contact Admin if you believe this was done in error.
+              </p>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-xl bg-rose-500/20 border border-rose-500/40 px-5 py-2 text-xs font-semibold text-rose-200 cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          ) : membershipStatus.siteConfig.maintenanceMode && !isAdmin ? (
+            <div className="ctrl-glass rounded-2xl p-8 text-center border border-amber-500/40 max-w-xl mx-auto space-y-4">
+              <ShieldCheck className="h-10 w-10 text-amber-300 mx-auto" />
+              <h2 className="text-xl font-semibold text-white">
+                CTRL Maintenance Mode Active
+              </h2>
+              <p className="text-sm text-slate-300">
+                {membershipStatus.siteConfig.maintenanceMessage}
+              </p>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-xl border border-white/15 px-5 py-2 text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                Switch Account
+              </button>
+            </div>
+          ) : (
+            <>
+              {activeSection === 'dashboard' && (
+                <CommandCenter
+                  userName={userName}
+                  tier={effectiveTier}
+                  proLocked={proLocked}
+                  tasks={tasks}
+                  notes={notes}
+                  alerts={analytics.alerts}
+                  mindSkills={activeMindSkills}
+                  workspace={workspaceContext}
+                  projectsCount={projects.length}
+                  accountsCount={accounts.length}
+                  emailsCount={emails.length}
+                  devicesCount={devices.length}
+                  workflowsCount={workflows.length}
+                  onNavigate={setActiveSection}
+                  onExecuteInstruction={handleExecuteInstruction}
+                  onExecuteMindAction={handleExecuteMindAction}
+                  onLearnMindCandidate={handleLearnMindCandidate}
+                  onAddTask={handleAddTask}
+                  onToggleTask={handleToggleTask}
+                  onDeleteTask={handleDeleteTask}
+                  onAddNote={handleAddNote}
+                  onDeleteNote={handleDeleteNote}
+                />
+              )}
 
-          {activeSection === 'comms' && (
-            <AccountsEmailPage
-              operatorName={userName || firebaseUser?.displayName || 'Operator'}
-              sessionKey={sessionKey}
-              getUserToken={getUserToken}
-              accounts={accounts}
-              emails={emails}
-              mailRefreshNonce={mailRefreshNonce}
-              draftSeed={emailDraftSeed}
-              onClearDraftSeed={() => setEmailDraftSeed(null)}
-              onAddAccount={handleAddAccount}
-              onToggleAccount2FA={handleToggleAccount2FA}
-              onUpdateAccountTotp={handleUpdateAccountTotp}
-              onDeleteAccount={handleDeleteAccount}
-              onSaveEmail={handleSaveEmail}
-              onDeleteEmail={handleDeleteEmail}
-              onOpenInApp={setInAppTarget}
-            />
-          )}
+              {activeSection === 'mind' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="CTRL Mind AI"
+                    description="CTRL Mind's trainable conceptual engine, workspace command AI, and skill learning require Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <CtrlMindPage
+                    workspace={workspaceContext}
+                    isAdmin={isAdmin}
+                    getAdminToken={getAdminToken}
+                    incomingPrompt={incomingMindPrompt}
+                    onClearIncomingPrompt={() => setIncomingMindPrompt(null)}
+                    onSkillsChanged={() => void refreshMindSkills()}
+                    onExecuteMindAction={handleExecuteMindAction}
+                    onAuditEvent={(action, detail) =>
+                      appendAuditLog('Intelligence', action, detail)
+                    }
+                  />
+                ))}
 
-          {activeSection === 'systems' && (
-            <SystemsPage
-              devices={devices}
-              onAddDevice={handleAddDevice}
-              onDeleteDevice={handleDeleteDevice}
-              connectors={connectors}
-              onAddConnector={handleAddConnector}
-              onDeleteConnector={handleDeleteConnector}
-              onUpdateConnectorResult={handleUpdateConnectorResult}
-              isAdmin={isAdmin}
-              adminEmail={firebaseUser?.email || ADMIN_EMAIL}
-              sessionKey={sessionKey}
-              operatorName={userName || firebaseUser?.displayName || 'Operator'}
-              getAdminToken={getAdminToken}
-              getUserToken={getUserToken}
-              onAuditEvent={(action, detail) =>
-                appendAuditLog('Core', action, detail)
-              }
-              onOpenInApp={setInAppTarget}
-              onComposeEmail={(recipient) => {
-                setEmailDraftSeed({ to: recipient, subject: '' });
-                setActiveSection('comms');
-              }}
-            />
-          )}
+              {activeSection === 'projects' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="Projects & Milestones"
+                    description="Multi-project boards, milestone tracking, and web-portal runners are included in Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <ProjectsPage
+                    projects={projects}
+                    onAddProject={handleAddProject}
+                    onUpdateStatus={handleUpdateProjectStatus}
+                    onDeleteProject={handleDeleteProject}
+                    onAddMilestone={handleAddMilestone}
+                    onToggleMilestone={handleToggleMilestone}
+                    onDeleteMilestone={handleDeleteMilestone}
+                    onOpenInApp={setInAppTarget}
+                  />
+                ))}
 
-          {activeSection === 'automation' && (
-            <AutomationPage
-              workflows={workflows}
-              devices={devices}
-              sessionKey={sessionKey}
-              operatorName={userName || firebaseUser?.displayName || 'Operator'}
-              getUserToken={getUserToken}
-              scheduleRefreshNonce={scheduleRefreshNonce}
-              onAddWorkflow={handleAddWorkflow}
-              onDeleteWorkflow={handleDeleteWorkflow}
-              onExecuteWorkflow={handleExecuteWorkflow}
-            />
-          )}
+              {activeSection === 'comms' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="Accounts & CTRL Mail"
+                    description="Live 2FA TOTP authenticator vault and native server-routed CTRL Mail require Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <AccountsEmailPage
+                    operatorName={
+                      userName || firebaseUser?.displayName || 'Operator'
+                    }
+                    sessionKey={sessionKey}
+                    getUserToken={getUserToken}
+                    accounts={accounts}
+                    emails={emails}
+                    mailRefreshNonce={mailRefreshNonce}
+                    draftSeed={emailDraftSeed}
+                    onClearDraftSeed={() => setEmailDraftSeed(null)}
+                    onAddAccount={handleAddAccount}
+                    onToggleAccount2FA={handleToggleAccount2FA}
+                    onUpdateAccountTotp={handleUpdateAccountTotp}
+                    onDeleteAccount={handleDeleteAccount}
+                    onSaveEmail={handleSaveEmail}
+                    onDeleteEmail={handleDeleteEmail}
+                    onOpenInApp={setInAppTarget}
+                  />
+                ))}
 
-          {activeSection === 'security' && (
-            <SecurityHubPage
-              vaultItems={vaultItems}
-              accounts={accounts}
-              devices={devices}
-              onAddVaultItem={handleAddVaultItem}
-              onDeleteVaultItem={handleDeleteVaultItem}
-              completedModuleIds={completedModuleIds}
-              onToggleCourseComplete={handleToggleCourseComplete}
-              selectedCourseId={selectedCourseId}
-              onSelectCourse={setSelectedCourseId}
-            />
-          )}
+              {activeSection === 'systems' && (
+                <SystemsPage
+                  devices={devices}
+                  onAddDevice={handleAddDevice}
+                  onDeleteDevice={handleDeleteDevice}
+                  connectors={connectors}
+                  onAddConnector={handleAddConnector}
+                  onDeleteConnector={handleDeleteConnector}
+                  onUpdateConnectorResult={handleUpdateConnectorResult}
+                  isAdmin={isAdmin}
+                  tier={effectiveTier}
+                  localMobileOnlyMode={
+                    membershipStatus.siteConfig.localMobileOnlyMode
+                  }
+                  isGoogleSignedIn={Boolean(firebaseUser)}
+                  deviceRefreshNonce={deviceRefreshNonce}
+                  adminEmail={firebaseUser?.email || ADMIN_EMAIL}
+                  sessionKey={sessionKey}
+                  operatorName={
+                    userName || firebaseUser?.displayName || 'Operator'
+                  }
+                  getAdminToken={getAdminToken}
+                  getUserToken={getUserToken}
+                  getAuthHeaders={getAuthHeaders}
+                  onAuditEvent={(action, detail) =>
+                    appendAuditLog('Core', action, detail)
+                  }
+                  onOpenInApp={setInAppTarget}
+                  onComposeEmail={(recipient) => {
+                    setEmailDraftSeed({ to: recipient, subject: '' });
+                    setActiveSection('comms');
+                  }}
+                  onNavigateMembership={() => setActiveSection('membership')}
+                />
+              )}
 
-          {activeSection === 'monitoring' && (
-            <MonitoringPage
-              devices={devices}
-              logs={auditLogs}
-              analytics={analytics}
-              onClearLogs={() => setAuditLogs([])}
-              onLogPingResult={(devName, ok, detail) =>
-                appendAuditLog(
-                  'Monitoring',
-                  `Health check: ${devName}`,
-                  detail,
-                  ok ? 'Verified' : 'Warning'
-                )
-              }
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
-            />
-          )}
+              {activeSection === 'automation' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="24/7 Automation & Webhooks"
+                    description="Server-side 24/7 background schedules and inbound REST webhook triggers require Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <AutomationPage
+                    workflows={workflows}
+                    devices={devices}
+                    sessionKey={sessionKey}
+                    operatorName={
+                      userName || firebaseUser?.displayName || 'Operator'
+                    }
+                    getUserToken={getUserToken}
+                    scheduleRefreshNonce={scheduleRefreshNonce}
+                    onAddWorkflow={handleAddWorkflow}
+                    onDeleteWorkflow={handleDeleteWorkflow}
+                    onExecuteWorkflow={handleExecuteWorkflow}
+                  />
+                ))}
 
-          {isAdmin && activeSection === 'admin-accounts' && (
-            <AdminAccountsPage
-              adminEmail={firebaseUser?.email || ADMIN_EMAIL}
-              getAdminToken={getAdminToken}
-              onOpenInApp={setInAppTarget}
-            />
+              {activeSection === 'security' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="AES-256 Vault & Cyber Academy"
+                    description="Encrypted credential storage and interactive cybersecurity defense labs require Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <SecurityHubPage
+                    vaultItems={vaultItems}
+                    accounts={accounts}
+                    devices={devices}
+                    onAddVaultItem={handleAddVaultItem}
+                    onDeleteVaultItem={handleDeleteVaultItem}
+                    completedModuleIds={completedModuleIds}
+                    onToggleCourseComplete={handleToggleCourseComplete}
+                    selectedCourseId={selectedCourseId}
+                    onSelectCourse={setSelectedCourseId}
+                  />
+                ))}
+
+              {activeSection === 'monitoring' &&
+                (proLocked ? (
+                  <MembershipLockGate
+                    featureName="Monitoring & Analytics"
+                    description="Full workspace telemetry, backup snapshots, and audit timelines require Pro Membership."
+                    onUpgradeClick={() => setActiveSection('membership')}
+                    onMobileControlClick={() => setActiveSection('systems')}
+                  />
+                ) : (
+                  <MonitoringPage
+                    devices={devices}
+                    logs={auditLogs}
+                    analytics={analytics}
+                    onClearLogs={() => setAuditLogs([])}
+                    onLogPingResult={(devName, ok, detail) =>
+                      appendAuditLog(
+                        'Monitoring',
+                        `Health check: ${devName}`,
+                        detail,
+                        ok ? 'Verified' : 'Warning'
+                      )
+                    }
+                    onExportBackup={handleExportBackup}
+                    onImportBackup={handleImportBackup}
+                  />
+                ))}
+
+              {activeSection === 'membership' && (
+                <MembershipPage
+                  membership={membershipStatus}
+                  getAuthHeaders={getAuthHeaders}
+                  onMembershipRefresh={refreshMembershipStatus}
+                  onOpenMobileRobot={() => setActiveSection('systems')}
+                />
+              )}
+
+              {isAdmin && activeSection === 'admin-panel' && (
+                <AdminControlCenterPage
+                  adminEmail={firebaseUser?.email || ADMIN_EMAIL}
+                  getAdminToken={getAdminToken}
+                  onOpenInApp={setInAppTarget}
+                  onSiteConfigUpdated={refreshMembershipStatus}
+                  onAuditEvent={(action, detail) =>
+                    appendAuditLog('Security', action, detail)
+                  }
+                />
+              )}
+            </>
           )}
         </main>
       </div>

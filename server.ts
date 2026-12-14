@@ -43,19 +43,42 @@ const ACCOUNTS_PATH = path.resolve(DATA_DIR, 'accounts.json');
 const MAIL_PATH = path.resolve(DATA_DIR, 'mail.json');
 const SCHEDULES_PATH = path.resolve(DATA_DIR, 'schedules.json');
 const HOOKS_PATH = path.resolve(DATA_DIR, 'webhooks.json');
+const MEMBERSHIP_PATH = path.resolve(DATA_DIR, 'memberships.json');
 if (
   !STORE_PATH.startsWith(DATA_DIR + path.sep) ||
   !MIND_PATH.startsWith(DATA_DIR + path.sep) ||
   !ACCOUNTS_PATH.startsWith(DATA_DIR + path.sep) ||
   !MAIL_PATH.startsWith(DATA_DIR + path.sep) ||
   !SCHEDULES_PATH.startsWith(DATA_DIR + path.sep) ||
-  !HOOKS_PATH.startsWith(DATA_DIR + path.sep)
+  !HOOKS_PATH.startsWith(DATA_DIR + path.sep) ||
+  !MEMBERSHIP_PATH.startsWith(DATA_DIR + path.sep)
 ) {
   throw new Error('Invalid storage path configuration.');
 }
 
+const OPERATOR_HMAC_SECRET =
+  (process.env.CTRL_SESSION_SECRET || '').trim() ||
+  crypto.randomBytes(32).toString('hex');
+
 type DeviceKind = 'Mobile' | 'Desktop' | 'Laptop' | 'Server';
-type RemoteCommandType = 'alert' | 'vibrate' | 'open-url' | 'clipboard-push';
+type RemoteCommandType =
+  | 'alert'
+  | 'vibrate'
+  | 'open-url'
+  | 'clipboard-push'
+  | 'launch-app'
+  | 'ring-siren'
+  | 'screen-flash'
+  | 'request-location';
+
+interface MobileAppEntry {
+  id: string;
+  name: string;
+  packageOrUri: string;
+  category: 'Social' | 'Media' | 'Communication' | 'Utility' | 'Browser' | 'Custom';
+  platform: string;
+  source: 'preset' | 'user' | 'android-bridge';
+}
 
 interface RemoteCommand {
   id: string;
@@ -69,6 +92,8 @@ interface RemoteCommand {
 
 interface EnrolledDevice {
   id: string;
+  ownerAccountKey: string;
+  ownerEmail?: string;
   deviceTokenHash: string;
   deviceName: string;
   ownerName: string;
@@ -78,6 +103,16 @@ interface EnrolledDevice {
   memoryInfo: string;
   viewport: string;
   battery: string;
+  networkInfo?: string;
+  locked?: boolean;
+  strictConfirm?: boolean;
+  apps?: MobileAppEntry[];
+  lastLocation?: {
+    lat: number;
+    lng: number;
+    accuracy: number;
+    updatedAt: string;
+  };
   enrolledAt: string;
   lastSeen: string;
   commands: RemoteCommand[];
@@ -86,6 +121,13 @@ interface EnrolledDevice {
 interface InviteRecord {
   id: string;
   tokenHash: string;
+  ownerAccountKey?: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  pinSalt?: string;
+  pinHash?: string;
+  failedAttempts?: number;
+  scope?: 'personal' | 'admin';
   label: string;
   singleUse: boolean;
   usedCount: number;
@@ -97,6 +139,176 @@ interface InviteRecord {
 interface StoreData {
   invites: InviteRecord[];
   devices: EnrolledDevice[];
+}
+
+type StoredTier = 'local' | 'member';
+type AccountStatus = 'active' | 'suspended';
+type MembershipPlanId =
+  | 'free_local'
+  | 'personal_monthly'
+  | 'personal_yearly'
+  | 'company_monthly'
+  | 'company_yearly'
+  | 'admin_verified';
+type BillingCycle = 'none' | 'monthly' | 'yearly';
+type CustomerSegment = 'local' | 'company';
+
+interface PlanCatalogItem {
+  id: MembershipPlanId;
+  label: string;
+  tier: StoredTier;
+  customerSegment: CustomerSegment;
+  billingCycle: BillingCycle;
+  pricePkr: number;
+  durationDays: number;
+  maxDevices: number;
+}
+
+const MEMBERSHIP_PLAN_CATALOG: Record<
+  Exclude<MembershipPlanId, 'admin_verified'>,
+  PlanCatalogItem
+> = {
+  free_local: {
+    id: 'free_local',
+    label: 'Local Free (Mobile Only)',
+    tier: 'local',
+    customerSegment: 'local',
+    billingCycle: 'none',
+    pricePkr: 0,
+    durationDays: 0,
+    maxDevices: 2,
+  },
+  personal_monthly: {
+    id: 'personal_monthly',
+    label: 'Personal Pro Monthly',
+    tier: 'member',
+    customerSegment: 'local',
+    billingCycle: 'monthly',
+    pricePkr: 1299,
+    durationDays: 30,
+    maxDevices: 10,
+  },
+  personal_yearly: {
+    id: 'personal_yearly',
+    label: 'Personal Pro Yearly',
+    tier: 'member',
+    customerSegment: 'local',
+    billingCycle: 'yearly',
+    pricePkr: 25000,
+    durationDays: 365,
+    maxDevices: 10,
+  },
+  company_monthly: {
+    id: 'company_monthly',
+    label: 'Company Enterprise Monthly',
+    tier: 'member',
+    customerSegment: 'company',
+    billingCycle: 'monthly',
+    pricePkr: 5000,
+    durationDays: 30,
+    maxDevices: 50,
+  },
+  company_yearly: {
+    id: 'company_yearly',
+    label: 'Company Enterprise Yearly',
+    tier: 'member',
+    customerSegment: 'company',
+    billingCycle: 'yearly',
+    pricePkr: 50000,
+    durationDays: 365,
+    maxDevices: 50,
+  },
+};
+
+function resolvePlanCatalog(rawId: unknown, fallbackTier: StoredTier = 'local'): PlanCatalogItem {
+  if (
+    typeof rawId === 'string' &&
+    rawId in MEMBERSHIP_PLAN_CATALOG
+  ) {
+    return MEMBERSHIP_PLAN_CATALOG[rawId as Exclude<MembershipPlanId, 'admin_verified'>];
+  }
+  return fallbackTier === 'member'
+    ? MEMBERSHIP_PLAN_CATALOG.personal_monthly
+    : MEMBERSHIP_PLAN_CATALOG.free_local;
+}
+
+interface AccountMembershipRecord {
+  accountKey: string;
+  tier: StoredTier;
+  status: AccountStatus;
+  source: 'default' | 'admin-grant' | 'code' | 'request-approved';
+  planId?: MembershipPlanId;
+  customerSegment?: CustomerSegment;
+  billingCycle?: BillingCycle;
+  pricePkr?: number;
+  organizationName?: string;
+  expiresAt?: string;
+  grantedBy?: string;
+  updatedAt: string;
+}
+
+interface MembershipRequestItem {
+  id: string;
+  ownerAccountKey: string;
+  displayName: string;
+  email?: string;
+  planId?: MembershipPlanId;
+  planLabel?: string;
+  customerSegment?: CustomerSegment;
+  billingCycle?: BillingCycle;
+  pricePkr?: number;
+  organizationName?: string;
+  paymentReference?: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  updatedAt: string;
+  resolvedBy?: string;
+}
+
+interface MembershipCodeItem {
+  id: string;
+  codeHash: string;
+  label: string;
+  planId?: MembershipPlanId;
+  maxUses: number;
+  usedCount: number;
+  revoked: boolean;
+  expiresAt: string;
+  createdAt: string;
+}
+
+interface SiteGovernanceConfig {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  localMobileOnlyMode: boolean;
+  allowOperatorLogins: boolean;
+  broadcastMessage: string;
+  updatedAt: string;
+}
+
+interface SecurityEventItem {
+  id: string;
+  type:
+    | 'pair-pin-failed'
+    | 'pair-lockout'
+    | 'cross-account-blocked'
+    | 'locked-command-blocked'
+    | 'device-revoked'
+    | 'account-suspended'
+    | 'membership-changed';
+  actorKey: string;
+  detail: string;
+  sourceIp: string;
+  createdAt: string;
+}
+
+interface MembershipStoreData {
+  memberships: Record<string, AccountMembershipRecord>;
+  requests: MembershipRequestItem[];
+  codes: MembershipCodeItem[];
+  siteConfig: SiteGovernanceConfig;
+  securityEvents: SecurityEventItem[];
 }
 
 function ensureStoreDir(): void {
@@ -145,6 +357,244 @@ function readStore(): StoreData {
 
 function writeStore(data: StoreData): void {
   writeJsonAtomic(STORE_PATH, data);
+}
+
+const DEFAULT_SITE_CONFIG: SiteGovernanceConfig = {
+  maintenanceMode: false,
+  maintenanceMessage:
+    'CTRL is currently in Admin maintenance mode. Local & Pro actions are temporarily paused.',
+  localMobileOnlyMode: true,
+  allowOperatorLogins: true,
+  broadcastMessage: '',
+  updatedAt: new Date(0).toISOString(),
+};
+
+function readMembershipStore(): MembershipStoreData {
+  const parsed = readJsonSafe<Partial<MembershipStoreData>>(MEMBERSHIP_PATH, {});
+  return {
+    memberships:
+      parsed.memberships && typeof parsed.memberships === 'object'
+        ? parsed.memberships
+        : {},
+    requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+    codes: Array.isArray(parsed.codes) ? parsed.codes : [],
+    siteConfig:
+      parsed.siteConfig && typeof parsed.siteConfig === 'object'
+        ? { ...DEFAULT_SITE_CONFIG, ...parsed.siteConfig }
+        : { ...DEFAULT_SITE_CONFIG },
+    securityEvents: Array.isArray(parsed.securityEvents)
+      ? parsed.securityEvents
+      : [],
+  };
+}
+
+function writeMembershipStore(data: MembershipStoreData): void {
+  writeJsonAtomic(MEMBERSHIP_PATH, data);
+}
+
+function recordSecurityEvent(
+  type: SecurityEventItem['type'],
+  actorKey: string,
+  detail: string,
+  sourceIp = 'system'
+): void {
+  const m = readMembershipStore();
+  const entry: SecurityEventItem = {
+    id: crypto.randomUUID(),
+    type,
+    actorKey: actorKey.slice(0, 120),
+    detail: detail.slice(0, 260),
+    sourceIp: sourceIp.slice(0, 64),
+    createdAt: new Date().toISOString(),
+  };
+  m.securityEvents = [entry, ...m.securityEvents].slice(0, 120);
+  writeMembershipStore(m);
+}
+
+function signOperatorId(sessionId: string): string {
+  const sig = crypto
+    .createHmac('sha256', OPERATOR_HMAC_SECRET)
+    .update(sessionId)
+    .digest('hex');
+  return `${sessionId}.${sig}`;
+}
+
+function verifyOperatorToken(raw: string): string | null {
+  const cleaned = raw.trim();
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const sessionId = cleaned.slice(0, dotIdx);
+  const sig = cleaned.slice(dotIdx + 1);
+  if (!/^[a-zA-Z0-9_-]{6,80}$/.test(sessionId) || !/^[a-f0-9]{64}$/.test(sig)) {
+    return null;
+  }
+  const expected = crypto
+    .createHmac('sha256', OPERATOR_HMAC_SECRET)
+    .update(sessionId)
+    .digest('hex');
+  try {
+    if (
+      crypto.timingSafeEqual(
+        Buffer.from(sig, 'utf8'),
+        Buffer.from(expected, 'utf8')
+      )
+    ) {
+      return sessionId;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isSafeAppLaunchUri(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  if (/^(javascript|vbscript|data|file|blob):/i.test(trimmed)) return false;
+  return /^[a-z][a-z0-9+.-]*:(?:\/\/)?[^\s<>"{}|\\^`]+$/i.test(trimmed);
+}
+
+const VALID_APP_CATS = new Set([
+  'Social',
+  'Media',
+  'Communication',
+  'Utility',
+  'Browser',
+  'Custom',
+]);
+
+function sanitizeMobileApps(raw: unknown): MobileAppEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MobileAppEntry[] = [];
+  for (const item of raw.slice(0, 60)) {
+    const a = (item || {}) as Record<string, unknown>;
+    const name = typeof a.name === 'string' ? a.name.trim().slice(0, 60) : '';
+    const uri =
+      typeof a.packageOrUri === 'string'
+        ? a.packageOrUri.trim().slice(0, 320)
+        : '';
+    if (!name || !uri || !isSafeAppLaunchUri(uri)) continue;
+    const rawCat = typeof a.category === 'string' ? a.category.trim() : 'Custom';
+    const category = VALID_APP_CATS.has(rawCat)
+      ? (rawCat as MobileAppEntry['category'])
+      : 'Custom';
+    const rawSrc = typeof a.source === 'string' ? a.source : 'preset';
+    const source =
+      rawSrc === 'android-bridge' || rawSrc === 'user' ? rawSrc : 'preset';
+    out.push({
+      id:
+        (typeof a.id === 'string' ? a.id.trim().slice(0, 64) : '') ||
+        crypto.randomUUID(),
+      name,
+      packageOrUri: uri,
+      category,
+      platform:
+        typeof a.platform === 'string'
+          ? a.platform.trim().slice(0, 40)
+          : 'Mobile',
+      source,
+    });
+  }
+  return out;
+}
+
+function getEffectiveMembership(
+  accountKey: string,
+  isAdmin: boolean
+): {
+  tier: 'local' | 'member' | 'admin';
+  status: AccountStatus;
+  source: string;
+  planId: MembershipPlanId;
+  planName: string;
+  customerSegment: CustomerSegment;
+  billingCycle: BillingCycle;
+  pricePkr: number;
+  maxDevices: number;
+  organizationName?: string;
+  expiresAt?: string;
+  siteConfig: SiteGovernanceConfig;
+} {
+  const mStore = readMembershipStore();
+  if (isAdmin) {
+    return {
+      tier: 'admin',
+      status: 'active',
+      source: 'verified-admin',
+      planId: 'admin_verified',
+      planName: 'Verified Admin Full Control',
+      customerSegment: 'company',
+      billingCycle: 'none',
+      pricePkr: 0,
+      maxDevices: 50,
+      siteConfig: mStore.siteConfig,
+    };
+  }
+  const rec = mStore.memberships[accountKey];
+  if (!rec) {
+    const free = MEMBERSHIP_PLAN_CATALOG.free_local;
+    return {
+      tier: 'local',
+      status: 'active',
+      source: 'default',
+      planId: free.id,
+      planName: free.label,
+      customerSegment: free.customerSegment,
+      billingCycle: free.billingCycle,
+      pricePkr: free.pricePkr,
+      maxDevices: free.maxDevices,
+      siteConfig: mStore.siteConfig,
+    };
+  }
+  const expired =
+    rec.tier === 'member' &&
+    Boolean(rec.expiresAt) &&
+    Date.now() > Date.parse(rec.expiresAt || '');
+  const effectiveTier: StoredTier =
+    rec.tier === 'member' && !expired ? 'member' : 'local';
+  const planMeta = resolvePlanCatalog(
+    effectiveTier === 'member' ? rec.planId : 'free_local',
+    effectiveTier
+  );
+  return {
+    tier: effectiveTier,
+    status: rec.status === 'suspended' ? 'suspended' : 'active',
+    source: expired ? 'expired' : rec.source || 'admin-grant',
+    planId: planMeta.id,
+    planName: planMeta.label,
+    customerSegment: rec.customerSegment || planMeta.customerSegment,
+    billingCycle: rec.billingCycle || planMeta.billingCycle,
+    pricePkr: typeof rec.pricePkr === 'number' ? rec.pricePkr : planMeta.pricePkr,
+    maxDevices: planMeta.maxDevices,
+    organizationName: rec.organizationName,
+    expiresAt: rec.expiresAt,
+    siteConfig: mStore.siteConfig,
+  };
+}
+
+function toPublicDevice(d: EnrolledDevice, now = Date.now()) {
+  return {
+    id: d.id,
+    ownerAccountKey: d.ownerAccountKey || 'admin',
+    ownerEmail: d.ownerEmail,
+    deviceName: d.deviceName,
+    ownerName: d.ownerName,
+    kind: d.kind,
+    platform: d.platform,
+    cpuCores: d.cpuCores,
+    memoryInfo: d.memoryInfo,
+    viewport: d.viewport,
+    battery: d.battery,
+    networkInfo: d.networkInfo || 'Standard',
+    locked: Boolean(d.locked),
+    strictConfirm: d.strictConfirm !== false,
+    apps: Array.isArray(d.apps) ? d.apps : [],
+    lastLocation: d.lastLocation,
+    enrolledAt: d.enrolledAt,
+    lastSeen: d.lastSeen,
+    isOnline: now - Date.parse(d.lastSeen) < 25000,
+    commands: d.commands.slice(0, 12),
+  };
 }
 
 const VALID_MIND_DOMAINS = [
@@ -604,6 +1054,10 @@ const VALID_CMD_TYPES: RemoteCommandType[] = [
   'vibrate',
   'open-url',
   'clipboard-push',
+  'launch-app',
+  'ring-siren',
+  'screen-flash',
+  'request-location',
 ];
 
 async function startServer() {
@@ -652,11 +1106,853 @@ async function startServer() {
     }
   }
 
+  // --- OPERATOR HMAC SESSION TOKEN ISSUANCE ---
+  app.post('/api/session/operator', (req: Request, res: Response) => {
+    const mStore = readMembershipStore();
+    if (!mStore.siteConfig.allowOperatorLogins) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'New guest operator logins are currently paused by the Admin. Please sign in with Google.',
+      });
+      return;
+    }
+    const existingToken = cleanString(req.headers['x-ctrl-operator-token'], 200);
+    const verifiedExisting = existingToken
+      ? verifyOperatorToken(existingToken)
+      : null;
+    if (verifiedExisting) {
+      res.json({
+        ok: true,
+        sessionId: verifiedExisting,
+        operatorToken: existingToken,
+      });
+      return;
+    }
+    const sessionId = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const operatorToken = signOperatorId(sessionId);
+    res.json({ ok: true, sessionId, operatorToken });
+  });
+
   // --- ADMIN VERIFICATION STATUS ---
   app.get('/api/admin/status', async (req: Request, res: Response) => {
     const token = getBearerToken(req);
     const verification = await verifyAdminFirebaseToken(token);
     res.json({ ok: true, isAdmin: verification.ok });
+  });
+
+  // --- FULL WEBSITE ADMIN PANEL GOVERNANCE & OVERVIEW ---
+  app.get('/api/admin/overview', requireAdmin, (_req: Request, res: Response) => {
+    const store = readStore();
+    const mStore = readMembershipStore();
+    const accounts = readAccountsStore();
+    const now = Date.now();
+
+    const codes = mStore.codes.map((c) => ({
+      id: c.id,
+      label: c.label,
+      planId: c.planId || 'personal_monthly',
+      maxUses: c.maxUses,
+      usedCount: c.usedCount,
+      revoked: c.revoked,
+      expiresAt: c.expiresAt,
+      expired: now >= Date.parse(c.expiresAt),
+      createdAt: c.createdAt,
+    }));
+
+    const requests = [...mStore.requests].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+
+    res.json({
+      ok: true,
+      siteConfig: mStore.siteConfig,
+      memberships: mStore.memberships,
+      requests,
+      codes,
+      securityEvents: mStore.securityEvents.slice(0, 60),
+      allDevices: store.devices.map((d) => toPublicDevice(d, now)),
+      accountSummaries: accounts.map((a) => ({
+        accountKey: a.accountKey,
+        uid: a.uid,
+        displayName: a.displayName,
+        email: a.email,
+        authMode: a.authMode,
+      })),
+      stats: {
+        totalAccounts: accounts.length,
+        proMembers: Object.values(mStore.memberships).filter(
+          (m) => m.tier === 'member' && m.status !== 'suspended'
+        ).length,
+        suspendedAccounts: Object.values(mStore.memberships).filter(
+          (m) => m.status === 'suspended'
+        ).length,
+        pendingRequests: requests.filter((r) => r.status === 'pending').length,
+        totalDevices: store.devices.length,
+        onlineDevices: store.devices.filter(
+          (d) => now - Date.parse(d.lastSeen) < 25000
+        ).length,
+      },
+    });
+  });
+
+  app.post('/api/admin/site-config', requireAdmin, (req: Request, res: Response) => {
+    const mStore = readMembershipStore();
+    const prevBroadcast = mStore.siteConfig.broadcastMessage;
+    const nextConfig: SiteGovernanceConfig = {
+      maintenanceMode:
+        typeof req.body?.maintenanceMode === 'boolean'
+          ? req.body.maintenanceMode
+          : mStore.siteConfig.maintenanceMode,
+      maintenanceMessage: cleanString(
+        req.body?.maintenanceMessage,
+        240,
+        mStore.siteConfig.maintenanceMessage
+      ),
+      localMobileOnlyMode:
+        typeof req.body?.localMobileOnlyMode === 'boolean'
+          ? req.body.localMobileOnlyMode
+          : mStore.siteConfig.localMobileOnlyMode,
+      allowOperatorLogins:
+        typeof req.body?.allowOperatorLogins === 'boolean'
+          ? req.body.allowOperatorLogins
+          : mStore.siteConfig.allowOperatorLogins,
+      broadcastMessage:
+        typeof req.body?.broadcastMessage === 'string'
+          ? req.body.broadcastMessage.trim().slice(0, 260)
+          : mStore.siteConfig.broadcastMessage,
+      updatedAt: new Date().toISOString(),
+    };
+    mStore.siteConfig = nextConfig;
+    writeMembershipStore(mStore);
+
+    if (
+      nextConfig.broadcastMessage &&
+      nextConfig.broadcastMessage !== prevBroadcast
+    ) {
+      for (const [, set] of workspaceSockets) {
+        for (const ws of set) {
+          sendWsJson(ws, {
+            type: 'site:broadcast',
+            message: nextConfig.broadcastMessage,
+            at: nextConfig.updatedAt,
+          });
+        }
+      }
+    }
+
+    res.json({ ok: true, siteConfig: nextConfig });
+  });
+
+  app.post(
+    '/api/admin/accounts/:accountKey/membership',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const rawTarget = cleanString(req.params.accountKey, 160);
+      if (!rawTarget) {
+        res.status(400).json({ ok: false, error: 'Missing accountKey or email.' });
+        return;
+      }
+      let accountKey = rawTarget;
+      if (rawTarget.includes('@')) {
+        const accounts = readAccountsStore();
+        const found = accounts.find(
+          (a) => (a.email || '').trim().toLowerCase() === rawTarget.toLowerCase()
+        );
+        if (!found) {
+          res.status(404).json({
+            ok: false,
+            error: `No signed-in user found with email ${rawTarget}. They need to sign in at least once first.`,
+          });
+          return;
+        }
+        accountKey = found.accountKey;
+      }
+      const mStore = readMembershipStore();
+      const existing = mStore.memberships[accountKey];
+      const requestedTier: StoredTier =
+        req.body?.tier === 'member'
+          ? 'member'
+          : req.body?.tier === 'local'
+            ? 'local'
+            : existing?.tier || 'local';
+      const requestedPlan = resolvePlanCatalog(
+        req.body?.planId || (requestedTier === 'local' ? 'free_local' : existing?.planId),
+        requestedTier
+      );
+      const tier: StoredTier =
+        req.body?.tier === 'local' ? 'local' : requestedPlan.tier;
+      const status: AccountStatus =
+        req.body?.status === 'suspended'
+          ? 'suspended'
+          : req.body?.status === 'active'
+            ? 'active'
+            : existing?.status || 'active';
+      const organizationName = cleanString(
+        req.body?.organizationName,
+        100,
+        existing?.organizationName || ''
+      );
+      const durationDaysRaw = Number(req.body?.durationDays);
+      let expiresAt: string | undefined = undefined;
+      if (tier === 'member') {
+        if (Number.isFinite(durationDaysRaw) && durationDaysRaw > 0) {
+          expiresAt = new Date(
+            Date.now() + durationDaysRaw * 86400 * 1000
+          ).toISOString();
+        } else if (req.body?.unlimited !== true && requestedPlan.durationDays > 0) {
+          expiresAt = new Date(
+            Date.now() + requestedPlan.durationDays * 86400 * 1000
+          ).toISOString();
+        }
+      }
+
+      const updated: AccountMembershipRecord = {
+        accountKey,
+        tier,
+        status,
+        source: 'admin-grant',
+        planId: tier === 'member' ? requestedPlan.id : 'free_local',
+        customerSegment: requestedPlan.customerSegment,
+        billingCycle: tier === 'member' ? requestedPlan.billingCycle : 'none',
+        pricePkr: tier === 'member' ? requestedPlan.pricePkr : 0,
+        ...(organizationName ? { organizationName } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+        grantedBy: ADMIN_EMAIL,
+        updatedAt: new Date().toISOString(),
+      };
+      mStore.memberships[accountKey] = updated;
+      writeMembershipStore(mStore);
+
+      recordSecurityEvent(
+        status === 'suspended' ? 'account-suspended' : 'membership-changed',
+        accountKey,
+        `Admin set ${accountKey}: ${updated.planId} (tier=${tier}, status=${status})`
+      );
+
+      pushToWorkspace(accountKey, {
+        type: 'membership:updated',
+        tier,
+        planId: updated.planId,
+        status,
+      });
+
+      res.json({ ok: true, membership: updated });
+    }
+  );
+
+  app.post(
+    '/api/admin/membership-requests/:id/resolve',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+      const mStore = readMembershipStore();
+      const target = mStore.requests.find((r) => r.id === id);
+      if (!target) {
+        res.status(404).json({ ok: false, error: 'Request not found.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      target.status = decision;
+      target.updatedAt = now;
+      target.resolvedBy = ADMIN_EMAIL;
+
+      const chosenPlan = resolvePlanCatalog(target.planId, 'member');
+      if (decision === 'approved') {
+        const expiresAt =
+          chosenPlan.durationDays > 0
+            ? new Date(Date.now() + chosenPlan.durationDays * 86400 * 1000).toISOString()
+            : undefined;
+        mStore.memberships[target.ownerAccountKey] = {
+          accountKey: target.ownerAccountKey,
+          tier: 'member',
+          status: 'active',
+          source: 'request-approved',
+          planId: chosenPlan.id,
+          customerSegment: chosenPlan.customerSegment,
+          billingCycle: chosenPlan.billingCycle,
+          pricePkr: chosenPlan.pricePkr,
+          ...(target.organizationName ? { organizationName: target.organizationName } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
+          grantedBy: ADMIN_EMAIL,
+          updatedAt: now,
+        };
+        recordSecurityEvent(
+          'membership-changed',
+          target.ownerAccountKey,
+          `Approved ${chosenPlan.label} (PKR ${chosenPlan.pricePkr}) for ${target.displayName}`
+        );
+      }
+      writeMembershipStore(mStore);
+
+      pushToWorkspace(target.ownerAccountKey, {
+        type: 'membership:updated',
+        tier: decision === 'approved' ? 'member' : 'local',
+        planId: decision === 'approved' ? chosenPlan.id : 'free_local',
+        status: 'active',
+        decision,
+      });
+
+      res.json({ ok: true, request: target });
+    }
+  );
+
+  app.post(
+    '/api/admin/membership-codes',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const label = cleanString(req.body?.label, 80, 'CTRL Pro Pass');
+      const chosenPlan = resolvePlanCatalog(req.body?.planId, 'member');
+      const maxUsesRaw = Number(req.body?.maxUses);
+      const maxUses =
+        Number.isFinite(maxUsesRaw) && maxUsesRaw >= 1 && maxUsesRaw <= 500
+          ? Math.round(maxUsesRaw)
+          : 1;
+      const hoursRaw = Number(req.body?.expiresInHours);
+      const hours =
+        Number.isFinite(hoursRaw) && hoursRaw >= 1 && hoursRaw <= 8760
+          ? hoursRaw
+          : 168;
+
+      const rawCode = `CTRL-PRO-${crypto
+        .randomBytes(3)
+        .toString('hex')
+        .toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+      const item: MembershipCodeItem = {
+        id: crypto.randomUUID(),
+        codeHash: sha256(rawCode),
+        label,
+        planId: chosenPlan.tier === 'member' ? chosenPlan.id : 'personal_monthly',
+        maxUses,
+        usedCount: 0,
+        revoked: false,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + hours * 3600 * 1000).toISOString(),
+      };
+
+      const mStore = readMembershipStore();
+      mStore.codes = [item, ...mStore.codes].slice(0, 60);
+      writeMembershipStore(mStore);
+
+      res.json({
+        ok: true,
+        code: rawCode,
+        summary: {
+          id: item.id,
+          label: item.label,
+          planId: item.planId,
+          maxUses: item.maxUses,
+          usedCount: item.usedCount,
+          revoked: item.revoked,
+          expiresAt: item.expiresAt,
+          expired: false,
+          createdAt: item.createdAt,
+        },
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/membership-codes/:id',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const mStore = readMembershipStore();
+      mStore.codes = mStore.codes.filter((c) => c.id !== id);
+      writeMembershipStore(mStore);
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/devices/:id/lock',
+    requireAdmin,
+    (req: Request, res: Response) => {
+      const id = cleanString(req.params.id, 80);
+      const store = readStore();
+      const device = store.devices.find((d) => d.id === id);
+      if (!device) {
+        res.status(404).json({ ok: false, error: 'Device not found.' });
+        return;
+      }
+      device.locked =
+        typeof req.body?.locked === 'boolean' ? req.body.locked : !device.locked;
+      writeStore(store);
+      pushToDevice(device.id, {
+        type: 'device-lock-changed',
+        locked: device.locked,
+      });
+      notifyAdminFleet('device-lock-toggled');
+      res.json({ ok: true, locked: device.locked });
+    }
+  );
+
+  // --- SELF-SERVICE MEMBERSHIP STATUS, REQUEST & CODE REDEMPTION ---
+  app.get('/api/membership/status', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      const mStore = readMembershipStore();
+      res.json({
+        ok: true,
+        tier: 'local',
+        status: 'active',
+        source: 'guest',
+        accountKey: '',
+        isAdmin: false,
+        strongAuth: false,
+        planId: 'free_local',
+        planName: 'Local Free (Mobile Only)',
+        customerSegment: 'local',
+        billingCycle: 'none',
+        pricePkr: 0,
+        maxDevices: 2,
+        siteConfig: mStore.siteConfig,
+        myRequests: [],
+      });
+      return;
+    }
+
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    const mStore = readMembershipStore();
+    const myRequests = mStore.requests
+      .filter((r) => r.ownerAccountKey === caller.accountKey)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 10);
+
+    res.json({
+      ok: true,
+      tier: eff.tier,
+      status: eff.status,
+      source: eff.source,
+      accountKey: caller.accountKey,
+      isAdmin: caller.isAdmin,
+      strongAuth: caller.strongAuth,
+      planId: eff.planId,
+      planName: eff.planName,
+      customerSegment: eff.customerSegment,
+      billingCycle: eff.billingCycle,
+      pricePkr: eff.pricePkr,
+      maxDevices: eff.maxDevices,
+      organizationName: eff.organizationName,
+      expiresAt: eff.expiresAt,
+      siteConfig: eff.siteConfig,
+      myRequests,
+    });
+  });
+
+  app.post('/api/membership/request', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({
+        ok: false,
+        error: 'Verified session required to submit a membership request.',
+      });
+      return;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended.' });
+      return;
+    }
+
+    const selectedPlan = resolvePlanCatalog(req.body?.planId, 'member');
+    const organizationName = cleanString(req.body?.organizationName, 100);
+    const paymentReference = cleanString(req.body?.paymentReference, 120);
+    const reason = cleanString(
+      req.body?.reason,
+      400,
+      `Requesting ${selectedPlan.label} (PKR ${selectedPlan.pricePkr.toLocaleString()}).`
+    );
+    const mStore = readMembershipStore();
+    const existingPending = mStore.requests.find(
+      (r) => r.ownerAccountKey === caller.accountKey && r.status === 'pending'
+    );
+    const now = new Date().toISOString();
+    if (existingPending) {
+      existingPending.planId = selectedPlan.id;
+      existingPending.planLabel = selectedPlan.label;
+      existingPending.customerSegment = selectedPlan.customerSegment;
+      existingPending.billingCycle = selectedPlan.billingCycle;
+      existingPending.pricePkr = selectedPlan.pricePkr;
+      if (organizationName) existingPending.organizationName = organizationName;
+      if (paymentReference) existingPending.paymentReference = paymentReference;
+      existingPending.reason = reason;
+      existingPending.updatedAt = now;
+      writeMembershipStore(mStore);
+      notifyAdminFleet('membership-request');
+      res.json({ ok: true, request: existingPending, updatedPending: true });
+      return;
+    }
+
+    const item: MembershipRequestItem = {
+      id: crypto.randomUUID(),
+      ownerAccountKey: caller.accountKey,
+      displayName: caller.displayName,
+      email: caller.email,
+      planId: selectedPlan.id,
+      planLabel: selectedPlan.label,
+      customerSegment: selectedPlan.customerSegment,
+      billingCycle: selectedPlan.billingCycle,
+      pricePkr: selectedPlan.pricePkr,
+      ...(organizationName ? { organizationName } : {}),
+      ...(paymentReference ? { paymentReference } : {}),
+      reason,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+    mStore.requests = [item, ...mStore.requests].slice(0, 150);
+    writeMembershipStore(mStore);
+    notifyAdminFleet('membership-request');
+
+    res.json({ ok: true, request: item });
+  });
+
+  app.post('/api/membership/redeem', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({
+        ok: false,
+        error: 'Verified session required to redeem an activation code.',
+      });
+      return;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended.' });
+      return;
+    }
+
+    const rawCode = cleanString(req.body?.code, 64).toUpperCase();
+    if (!rawCode) {
+      res.status(400).json({ ok: false, error: 'Enter your activation code.' });
+      return;
+    }
+
+    const mStore = readMembershipStore();
+    const hash = sha256(rawCode);
+    const target = mStore.codes.find((c) => safeEqualHex(c.codeHash, hash));
+    if (!target || target.revoked) {
+      res.status(404).json({ ok: false, error: 'Invalid activation code.' });
+      return;
+    }
+    if (Date.now() >= Date.parse(target.expiresAt)) {
+      res.status(410).json({ ok: false, error: 'This activation code has expired.' });
+      return;
+    }
+    if (target.usedCount >= target.maxUses) {
+      res.status(410).json({
+        ok: false,
+        error: 'This activation code has reached its usage limit.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    target.usedCount += 1;
+    const planMeta = resolvePlanCatalog(target.planId, 'member');
+    const expiresAt =
+      planMeta.durationDays > 0
+        ? new Date(Date.now() + planMeta.durationDays * 86400 * 1000).toISOString()
+        : undefined;
+    mStore.memberships[caller.accountKey] = {
+      accountKey: caller.accountKey,
+      tier: 'member',
+      status: 'active',
+      source: 'code',
+      planId: planMeta.id,
+      customerSegment: planMeta.customerSegment,
+      billingCycle: planMeta.billingCycle,
+      pricePkr: planMeta.pricePkr,
+      ...(expiresAt ? { expiresAt } : {}),
+      updatedAt: now,
+    };
+    writeMembershipStore(mStore);
+
+    recordSecurityEvent(
+      'membership-changed',
+      caller.accountKey,
+      `Activated ${planMeta.label} via code "${target.label}"`,
+      cleanString(req.ip || '', 64)
+    );
+    notifyAdminFleet('membership-redeemed');
+
+    res.json({ ok: true, tier: 'member', planId: planMeta.id });
+  });
+
+  // --- PERSONAL MOBILE DEVICE PAIRING & ANTI-HIJACK ROBOT CONTROL ---
+  app.get('/api/my-devices', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const store = readStore();
+    const mStore = readMembershipStore();
+    const now = Date.now();
+    const myDevices = store.devices
+      .filter((d) => d.ownerAccountKey === caller.accountKey)
+      .map((d) => toPublicDevice(d, now));
+
+    const mySecurityEvents = mStore.securityEvents
+      .filter((ev) => ev.actorKey === caller.accountKey || ev.detail.includes(caller.accountKey))
+      .slice(0, 15);
+
+    res.json({
+      ok: true,
+      devices: myDevices,
+      securityEvents: mySecurityEvents,
+    });
+  });
+
+  app.post('/api/my-devices/pair', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended.' });
+      return;
+    }
+    if (eff.siteConfig.maintenanceMode && !caller.isAdmin) {
+      res.status(503).json({
+        ok: false,
+        error: eff.siteConfig.maintenanceMessage,
+      });
+      return;
+    }
+
+    const store = readStore();
+    const ownedCount = store.devices.filter(
+      (d) => d.ownerAccountKey === caller.accountKey
+    ).length;
+    const maxDevices = eff.maxDevices;
+    if (ownedCount >= maxDevices) {
+      res.status(403).json({
+        ok: false,
+        error: `Your ${eff.planName} plan allows up to ${maxDevices} paired mobile/device robots. Remove an older device or upgrade your plan for more slots.`,
+      });
+      return;
+    }
+
+    const label = cleanString(req.body?.label, 80, 'My Mobile Robot');
+    const rawMins = Number(req.body?.expiresInMinutes);
+    const minutes =
+      Number.isFinite(rawMins) && rawMins >= 5 && rawMins <= 1440 ? rawMins : 30;
+
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    const pairingPin = String(crypto.randomInt(100000, 1000000));
+    const pinSalt = crypto.randomBytes(12).toString('hex');
+
+    const invite: InviteRecord = {
+      id: crypto.randomUUID(),
+      tokenHash: sha256(rawToken),
+      ownerAccountKey: caller.accountKey,
+      ownerName: caller.displayName,
+      ownerEmail: caller.email,
+      pinSalt,
+      pinHash: sha256(`${pairingPin}:${pinSalt}`),
+      failedAttempts: 0,
+      scope: 'personal',
+      label,
+      singleUse: true,
+      usedCount: 0,
+      revoked: false,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + minutes * 60 * 1000).toISOString(),
+    };
+
+    store.invites = [invite, ...store.invites].slice(0, 80);
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      token: rawToken,
+      pairingPin,
+      pairPath: `/?pair=${rawToken}`,
+      invite: {
+        id: invite.id,
+        label: invite.label,
+        expiresAt: invite.expiresAt,
+      },
+    });
+  });
+
+  app.post(
+    '/api/my-devices/:id/command',
+    async (req: Request, res: Response) => {
+      const caller = await resolveCallerIdentity(req);
+      if (!caller.ok || !caller.strongAuth) {
+        res.status(401).json({ ok: false, error: 'Verified session required.' });
+        return;
+      }
+      const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      if (eff.status === 'suspended') {
+        res.status(403).json({ ok: false, error: 'Account is suspended.' });
+        return;
+      }
+
+      const id = cleanString(req.params.id, 64);
+      const store = readStore();
+      const device = store.devices.find((d) => d.id === id);
+      if (!device) {
+        res.status(404).json({ ok: false, error: 'Device not found.' });
+        return;
+      }
+
+      if (device.ownerAccountKey !== caller.accountKey) {
+        recordSecurityEvent(
+          'cross-account-blocked',
+          caller.accountKey,
+          `Blocked cross-account command attempt on device "${device.deviceName}" (${device.id})`,
+          cleanString(req.ip || '', 64)
+        );
+        res.status(403).json({
+          ok: false,
+          error: 'Security Violation Blocked: You can only control devices paired to your own account.',
+        });
+        return;
+      }
+
+      if (device.locked) {
+        recordSecurityEvent(
+          'locked-command-blocked',
+          caller.accountKey,
+          `Blocked command while device "${device.deviceName}" is Security Locked`,
+          cleanString(req.ip || '', 64)
+        );
+        res.status(423).json({
+          ok: false,
+          error: 'Device Control Lock is ON. Unlock this device before sending commands.',
+        });
+        return;
+      }
+
+      const type = cleanString(req.body?.type, 32) as RemoteCommandType;
+      const title = cleanString(req.body?.title, 80, 'CTRL Mobile Command');
+      const payload = cleanString(req.body?.payload, 500);
+
+      if (!VALID_CMD_TYPES.includes(type)) {
+        res.status(400).json({ ok: false, error: 'Invalid command type.' });
+        return;
+      }
+      if (type === 'open-url' && !isValidHttpUrl(payload)) {
+        res.status(400).json({
+          ok: false,
+          error: 'URL commands must use http:// or https://.',
+        });
+        return;
+      }
+      if (type === 'launch-app' && !isSafeAppLaunchUri(payload)) {
+        res.status(400).json({
+          ok: false,
+          error: 'App URI scheme is missing or disallowed.',
+        });
+        return;
+      }
+      if (
+        type !== 'vibrate' &&
+        type !== 'ring-siren' &&
+        type !== 'screen-flash' &&
+        type !== 'request-location' &&
+        !payload
+      ) {
+        res.status(400).json({ ok: false, error: 'Command payload is required.' });
+        return;
+      }
+
+      const cmd: RemoteCommand = {
+        id: crypto.randomUUID(),
+        type,
+        title,
+        payload: payload || type,
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+      };
+
+      if (pushToDevice(device.id, { type: 'commands', commands: [cmd] })) {
+        cmd.status = 'delivered';
+      }
+
+      device.commands = [cmd, ...device.commands].slice(0, 25);
+      writeStore(store);
+
+      res.json({ ok: true, command: cmd });
+    }
+  );
+
+  app.post('/api/my-devices/:id/lock', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 64);
+    const store = readStore();
+    const device = store.devices.find((d) => d.id === id);
+    if (!device) {
+      res.status(404).json({ ok: false, error: 'Device not found.' });
+      return;
+    }
+    if (device.ownerAccountKey !== caller.accountKey) {
+      res.status(403).json({ ok: false, error: 'Not authorized for this device.' });
+      return;
+    }
+
+    device.locked =
+      typeof req.body?.locked === 'boolean' ? req.body.locked : !device.locked;
+    writeStore(store);
+
+    pushToDevice(device.id, {
+      type: 'device-lock-changed',
+      locked: device.locked,
+    });
+    res.json({ ok: true, locked: device.locked });
+  });
+
+  app.delete('/api/my-devices/:id', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const id = cleanString(req.params.id, 64);
+    const store = readStore();
+    const target = store.devices.find((d) => d.id === id);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Device not found.' });
+      return;
+    }
+    if (target.ownerAccountKey !== caller.accountKey) {
+      res.status(403).json({ ok: false, error: 'Not authorized for this device.' });
+      return;
+    }
+
+    store.devices = store.devices.filter((d) => d.id !== id);
+    writeStore(store);
+
+    const activeSet = deviceSockets.get(id);
+    if (activeSet) {
+      for (const ws of activeSet) {
+        sendWsJson(ws, { type: 'device-revoked' });
+        ws.close();
+      }
+      deviceSockets.delete(id);
+    }
+    recordSecurityEvent(
+      'device-revoked',
+      caller.accountKey,
+      `Owner revoked device "${target.deviceName}" (${id})`,
+      cleanString(req.ip || '', 64)
+    );
+    notifyAdminFleet('device-removed');
+
+    res.json({ ok: true });
   });
 
   // --- ADMIN INVITE LINKS ---
@@ -675,7 +1971,9 @@ async function startServer() {
     res.json({ ok: true, invites });
   });
 
-  app.post('/api/admin/invites', requireAdmin, (req: Request, res: Response) => {
+  app.post('/api/admin/invites', requireAdmin, async (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    const verified = await verifyFirebaseUserToken(token);
     const label = cleanString(req.body?.label, 80, 'Authorized Device Invite');
     const singleUse = Boolean(req.body?.singleUse);
     const rawMins = Number(req.body?.expiresInMinutes);
@@ -685,9 +1983,18 @@ async function startServer() {
         : 60;
 
     const rawToken = crypto.randomBytes(24).toString('hex');
+    const pairingPin = String(crypto.randomInt(100000, 1000000));
+    const pinSalt = crypto.randomBytes(12).toString('hex');
     const invite: InviteRecord = {
       id: crypto.randomUUID(),
       tokenHash: sha256(rawToken),
+      ownerAccountKey: verified.uid ? `fb_${verified.uid}` : 'admin',
+      ownerName: 'CTRL Admin',
+      ownerEmail: ADMIN_EMAIL,
+      pinSalt,
+      pinHash: sha256(`${pairingPin}:${pinSalt}`),
+      failedAttempts: 0,
+      scope: 'admin',
       label,
       singleUse,
       usedCount: 0,
@@ -697,13 +2004,14 @@ async function startServer() {
     };
 
     const store = readStore();
-    store.invites = [invite, ...store.invites].slice(0, 50);
+    store.invites = [invite, ...store.invites].slice(0, 80);
     writeStore(store);
 
     res.json({
       ok: true,
       token: rawToken,
-      enrollPath: `/?enroll=${rawToken}`,
+      pairingPin,
+      enrollPath: `/?pair=${rawToken}`,
       invite: {
         id: invite.id,
         label: invite.label,
@@ -729,11 +2037,11 @@ async function startServer() {
     }
   );
 
-  // --- PUBLIC INVITE VERIFICATION & CONSENTED ENROLLMENT ---
-  app.get('/api/invites/:token', (req: Request, res: Response) => {
+  // --- PUBLIC INVITE / PAIR VERIFICATION & 2FA PIN CONSENTED ENROLLMENT ---
+  const handleCheckPairInvite = (req: Request, res: Response) => {
     const rawToken = cleanString(req.params.token, 128);
     if (!rawToken) {
-      res.status(400).json({ ok: false, error: 'Missing invite token.' });
+      res.status(400).json({ ok: false, error: 'Missing pairing token.' });
       return;
     }
 
@@ -741,21 +2049,24 @@ async function startServer() {
     const invite = store.invites.find((i) => i.tokenHash === sha256(rawToken));
 
     if (!invite) {
-      res.status(404).json({ ok: false, error: 'Invite link not found.' });
+      res.status(404).json({ ok: false, error: 'Pairing link not found.' });
       return;
     }
     if (invite.revoked) {
-      res.status(410).json({ ok: false, error: 'This invite link was revoked.' });
+      res.status(410).json({
+        ok: false,
+        error: 'This pairing link was revoked or locked after failed PIN checks.',
+      });
       return;
     }
     if (Date.now() >= Date.parse(invite.expiresAt)) {
-      res.status(410).json({ ok: false, error: 'This invite link has expired.' });
+      res.status(410).json({ ok: false, error: 'This pairing link has expired.' });
       return;
     }
     if (invite.singleUse && invite.usedCount >= 1) {
       res
         .status(410)
-        .json({ ok: false, error: 'This single-use invite link was already used.' });
+        .json({ ok: false, error: 'This single-use pairing link was already used.' });
       return;
     }
 
@@ -763,20 +2074,25 @@ async function startServer() {
       ok: true,
       invite: {
         label: invite.label,
+        ownerName: invite.ownerName || 'CTRL Account Owner',
+        requiresPin: Boolean(invite.pinHash),
         expiresAt: invite.expiresAt,
         singleUse: invite.singleUse,
       },
     });
-  });
+  };
 
-  app.post('/api/enroll', (req: Request, res: Response) => {
+  app.get('/api/invites/:token', handleCheckPairInvite);
+  app.get('/api/pair/:token', handleCheckPairInvite);
+
+  const handleCompletePair = (req: Request, res: Response) => {
     const rawToken = cleanString(req.body?.token, 128);
     const consent = req.body?.consent === true;
 
     if (!consent) {
       res.status(400).json({
         ok: false,
-        error: 'Explicit user consent is required to register this device.',
+        error: 'Explicit user consent is required to pair this device.',
       });
       return;
     }
@@ -787,20 +2103,54 @@ async function startServer() {
     if (!invite || invite.revoked || Date.now() >= Date.parse(invite.expiresAt)) {
       res.status(410).json({
         ok: false,
-        error: 'Invite link is invalid or expired.',
+        error: 'Pairing link is invalid, revoked, or expired.',
       });
       return;
     }
     if (invite.singleUse && invite.usedCount >= 1) {
       res.status(410).json({
         ok: false,
-        error: 'This single-use invite link has already been used.',
+        error: 'This single-use pairing link has already been used.',
       });
       return;
     }
 
+    if (invite.pinHash && invite.pinSalt) {
+      const providedPin = cleanString(req.body?.pin, 16);
+      const pinMatches =
+        providedPin.length >= 4 &&
+        safeEqualHex(sha256(`${providedPin}:${invite.pinSalt}`), invite.pinHash);
+      if (!pinMatches) {
+        invite.failedAttempts = (invite.failedAttempts || 0) + 1;
+        const lockedOut = invite.failedAttempts >= 5;
+        if (lockedOut) {
+          invite.revoked = true;
+        }
+        writeStore(store);
+        recordSecurityEvent(
+          lockedOut ? 'pair-lockout' : 'pair-pin-failed',
+          invite.ownerAccountKey || 'admin',
+          lockedOut
+            ? `Pairing link "${invite.label}" locked after 5 failed PIN attempts`
+            : `Incorrect pairing PIN attempt (${invite.failedAttempts}/5) for "${invite.label}"`,
+          cleanString(req.ip || '', 64)
+        );
+        res.status(403).json({
+          ok: false,
+          error: lockedOut
+            ? 'Pairing link locked after 5 incorrect PIN attempts. Generate a fresh link from your dashboard.'
+            : `Incorrect 6-digit Pairing PIN. ${5 - invite.failedAttempts} attempt(s) remaining.`,
+        });
+        return;
+      }
+    }
+
     const deviceName = cleanString(req.body?.deviceName, 80);
-    const ownerName = cleanString(req.body?.ownerName, 60, 'Guest Operator');
+    const ownerName = cleanString(
+      req.body?.ownerName,
+      60,
+      invite.ownerName || 'Device Owner'
+    );
     const rawKind = cleanString(req.body?.kind, 20, 'Mobile') as DeviceKind;
     const kind: DeviceKind = VALID_DEVICE_KINDS.includes(rawKind)
       ? rawKind
@@ -816,8 +2166,11 @@ async function startServer() {
 
     const deviceToken = crypto.randomBytes(24).toString('hex');
     const now = new Date().toISOString();
+    const ownerAccountKey = invite.ownerAccountKey || 'admin';
     const device: EnrolledDevice = {
       id: crypto.randomUUID(),
+      ownerAccountKey,
+      ownerEmail: invite.ownerEmail,
       deviceTokenHash: sha256(deviceToken),
       deviceName,
       ownerName,
@@ -827,6 +2180,10 @@ async function startServer() {
       memoryInfo: cleanString(req.body?.memoryInfo, 40, 'Unavailable'),
       viewport: cleanString(req.body?.viewport, 40, '—'),
       battery: cleanString(req.body?.battery, 40, 'Unavailable'),
+      networkInfo: cleanString(req.body?.networkInfo, 40, 'Online'),
+      locked: false,
+      strictConfirm: req.body?.strictConfirm !== false,
+      apps: sanitizeMobileApps(req.body?.apps),
       enrolledAt: now,
       lastSeen: now,
       commands: [],
@@ -836,6 +2193,11 @@ async function startServer() {
     store.devices = [device, ...store.devices];
     writeStore(store);
     notifyAdminFleet('device-enrolled');
+    pushToWorkspace(ownerAccountKey, {
+      type: 'device:updated',
+      deviceId: device.id,
+      deviceName: device.deviceName,
+    });
 
     res.json({
       ok: true,
@@ -844,27 +2206,16 @@ async function startServer() {
       deviceName: device.deviceName,
       ownerName: device.ownerName,
     });
-  });
+  };
+
+  app.post('/api/enroll', handleCompletePair);
+  app.post('/api/pair/complete', handleCompletePair);
 
   // --- ADMIN DEVICE FLEET MANAGEMENT & REMOTE COMMANDS ---
   app.get('/api/admin/devices', requireAdmin, (_req: Request, res: Response) => {
     const store = readStore();
     const now = Date.now();
-    const devices = store.devices.map((d) => ({
-      id: d.id,
-      deviceName: d.deviceName,
-      ownerName: d.ownerName,
-      kind: d.kind,
-      platform: d.platform,
-      cpuCores: d.cpuCores,
-      memoryInfo: d.memoryInfo,
-      viewport: d.viewport,
-      battery: d.battery,
-      enrolledAt: d.enrolledAt,
-      lastSeen: d.lastSeen,
-      isOnline: now - Date.parse(d.lastSeen) < 25000,
-      commands: d.commands.slice(0, 8),
-    }));
+    const devices = store.devices.map((d) => toPublicDevice(d, now));
     res.json({ ok: true, devices });
   });
 
@@ -890,7 +2241,21 @@ async function startServer() {
         return;
       }
 
-      if (type !== 'vibrate' && !payload) {
+      if (type === 'launch-app' && !isSafeAppLaunchUri(payload)) {
+        res.status(400).json({
+          ok: false,
+          error: 'App URI scheme is missing or disallowed.',
+        });
+        return;
+      }
+
+      if (
+        type !== 'vibrate' &&
+        type !== 'ring-siren' &&
+        type !== 'screen-flash' &&
+        type !== 'request-location' &&
+        !payload
+      ) {
         res
           .status(400)
           .json({ ok: false, error: 'Command payload is required.' });
@@ -908,7 +2273,7 @@ async function startServer() {
         id: crypto.randomUUID(),
         type,
         title,
-        payload: payload || 'Ping',
+        payload: payload || type,
         status: 'queued',
         createdAt: new Date().toISOString(),
       };
@@ -948,7 +2313,7 @@ async function startServer() {
     }
   );
 
-  // --- ENROLLED DEVICE HEARTBEAT, COMMAND POLLING & SELF-DISCONNECT ---
+  // --- ENROLLED DEVICE HEARTBEAT, MOBILE APPS SYNC, LOCATION & SELF-DISCONNECT ---
   app.post('/api/device/heartbeat', (req: Request, res: Response) => {
     const token = getBearerToken(req);
     if (!token) {
@@ -970,8 +2335,13 @@ async function startServer() {
     if (typeof req.body?.battery === 'string') {
       device.battery = cleanString(req.body.battery, 40, device.battery);
     }
+    if (typeof req.body?.networkInfo === 'string') {
+      device.networkInfo = cleanString(req.body.networkInfo, 40, 'Online');
+    }
 
-    const pending = device.commands.filter((c) => c.status === 'queued');
+    const pending = device.locked
+      ? []
+      : device.commands.filter((c) => c.status === 'queued');
     for (const c of pending) {
       c.status = 'delivered';
     }
@@ -980,8 +2350,102 @@ async function startServer() {
     res.json({
       ok: true,
       deviceName: device.deviceName,
+      locked: Boolean(device.locked),
       commands: pending,
     });
+  });
+
+  app.post('/api/device/apps', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+    const store = readStore();
+    const device = store.devices.find((d) => d.deviceTokenHash === sha256(token));
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Device not registered.' });
+      return;
+    }
+    device.apps = sanitizeMobileApps(req.body?.apps);
+    device.lastSeen = new Date().toISOString();
+    writeStore(store);
+
+    pushToWorkspace(device.ownerAccountKey, {
+      type: 'device:updated',
+      deviceId: device.id,
+      deviceName: device.deviceName,
+    });
+
+    res.json({ ok: true, count: device.apps.length });
+  });
+
+  app.post('/api/device/location', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+    const store = readStore();
+    const device = store.devices.find((d) => d.deviceTokenHash === sha256(token));
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Device not registered.' });
+      return;
+    }
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    const accuracy = Number(req.body?.accuracy) || 0;
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      res.status(400).json({ ok: false, error: 'Invalid coordinates.' });
+      return;
+    }
+
+    device.lastLocation = {
+      lat,
+      lng,
+      accuracy: Math.round(accuracy),
+      updatedAt: new Date().toISOString(),
+    };
+    device.lastSeen = device.lastLocation.updatedAt;
+    writeStore(store);
+
+    pushToWorkspace(device.ownerAccountKey, {
+      type: 'device:updated',
+      deviceId: device.id,
+      deviceName: device.deviceName,
+    });
+    res.json({ ok: true, lastLocation: device.lastLocation });
+  });
+
+  app.post('/api/device/security', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Missing device token.' });
+      return;
+    }
+    const store = readStore();
+    const device = store.devices.find((d) => d.deviceTokenHash === sha256(token));
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Device not registered.' });
+      return;
+    }
+    if (typeof req.body?.strictConfirm === 'boolean') {
+      device.strictConfirm = req.body.strictConfirm;
+      writeStore(store);
+      pushToWorkspace(device.ownerAccountKey, {
+        type: 'device:updated',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
+    }
+    res.json({ ok: true, strictConfirm: device.strictConfirm !== false });
   });
 
   app.post('/api/device/commands/:cmdId/ack', (req: Request, res: Response) => {
@@ -1004,6 +2468,11 @@ async function startServer() {
       cmd.status = 'executed';
       cmd.executedAt = new Date().toISOString();
       writeStore(store);
+      pushToWorkspace(device.ownerAccountKey, {
+        type: 'device:updated',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
     }
     res.json({ ok: true });
   });
@@ -1029,6 +2498,10 @@ async function startServer() {
         }
         deviceSockets.delete(removed.id);
       }
+      pushToWorkspace(removed.ownerAccountKey, {
+        type: 'device:updated',
+        deviceId: removed.id,
+      });
       notifyAdminFleet('device-disconnected');
     }
 
@@ -1064,12 +2537,23 @@ async function startServer() {
   });
 
   app.post('/api/connectors/probe', async (req: Request, res: Response) => {
-    const token = getBearerToken(req);
-    const userAuth = await verifyFirebaseUserToken(token);
-    if (!userAuth.ok) {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
       res.status(401).json({
         ok: false,
-        error: 'Google sign-in required to run server-side HTTPS connector probes.',
+        error: 'Sign in required to run server-side HTTPS connector probes.',
+      });
+      return;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended.' });
+      return;
+    }
+    if (eff.siteConfig.localMobileOnlyMode && eff.tier === 'local') {
+      res.status(403).json({
+        ok: false,
+        error: 'Pro Membership required to probe external REST APIs.',
       });
       return;
     }
@@ -1341,20 +2825,28 @@ async function startServer() {
   app.post('/api/account/sync', async (req: Request, res: Response) => {
     const token = getBearerToken(req);
     const verified = await verifyFirebaseUserToken(token);
+    const opHeader = cleanString(
+      req.headers['x-ctrl-operator-token'] ||
+        (token && token.includes('.') ? token : ''),
+      200
+    );
+    const verifiedOpId = opHeader ? verifyOperatorToken(opHeader) : null;
 
     const rawSessionKey = cleanString(req.body?.sessionKey, 80).replace(
       /[^a-zA-Z0-9_-]/g,
       ''
     );
 
-    if (!verified.ok && rawSessionKey.length < 6) {
+    if (!verified.ok && !verifiedOpId && rawSessionKey.length < 6) {
       res.status(400).json({ ok: false, error: 'Missing account session key.' });
       return;
     }
 
     const accountKey = verified.ok
       ? `fb_${verified.uid}`
-      : `op_${rawSessionKey}`;
+      : verifiedOpId
+        ? `op_${verifiedOpId}`
+        : `op_${rawSessionKey}`;
     const now = new Date().toISOString();
 
     const displayName = cleanString(
@@ -1486,10 +2978,12 @@ async function startServer() {
     }
   );
 
-  // --- CALLER IDENTITY HELPER FOR MAIL & SERVER SCHEDULER ---
+  // --- CALLER IDENTITY HELPER FOR MAIL, MEMBERSHIP, MY-DEVICES & SCHEDULER ---
   async function resolveCallerIdentity(req: Request): Promise<
     | {
         ok: true;
+        strongAuth: boolean;
+        isAdmin: boolean;
         accountKey: string;
         displayName: string;
         email?: string;
@@ -1508,12 +3002,33 @@ async function startServer() {
         verified.email || displayName,
         verified.uid
       );
+      const adminCheck = await verifyAdminFirebaseToken(token);
       return {
         ok: true,
+        strongAuth: true,
+        isAdmin: adminCheck.ok,
         accountKey: `fb_${verified.uid}`,
         displayName,
         email: verified.email,
         ctrlAddress,
+      };
+    }
+
+    const opHeader = cleanString(
+      req.headers['x-ctrl-operator-token'] ||
+        (token && token.includes('.') ? token : ''),
+      200
+    );
+    const verifiedOpId = opHeader ? verifyOperatorToken(opHeader) : null;
+    if (verifiedOpId) {
+      const displayName = headerName || 'Operator';
+      return {
+        ok: true,
+        strongAuth: true,
+        isAdmin: false,
+        accountKey: `op_${verifiedOpId}`,
+        displayName,
+        ctrlAddress: buildCtrlMailAddress(displayName, verifiedOpId),
       };
     }
 
@@ -1526,6 +3041,8 @@ async function startServer() {
       const displayName = headerName || 'Operator';
       return {
         ok: true,
+        strongAuth: false,
+        isAdmin: false,
         accountKey: `op_${rawSessionKey}`,
         displayName,
         ctrlAddress: buildCtrlMailAddress(displayName, rawSessionKey),
@@ -1533,6 +3050,31 @@ async function startServer() {
     }
 
     return { ok: false };
+  }
+
+  async function requireMemberCaller(req: Request, res: Response) {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      res.status(401).json({ ok: false, error: 'Session identity required.' });
+      return null;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended by Admin.' });
+      return null;
+    }
+    if (eff.siteConfig.maintenanceMode && !caller.isAdmin && req.method !== 'GET') {
+      res.status(503).json({ ok: false, error: eff.siteConfig.maintenanceMessage });
+      return null;
+    }
+    if (eff.siteConfig.localMobileOnlyMode && eff.tier === 'local') {
+      res.status(403).json({
+        ok: false,
+        error: 'Pro Membership required to use this module.',
+      });
+      return null;
+    }
+    return caller;
   }
 
   // --- REAL-TIME WEBSOCKET HANDLERS & KEEPALIVE ---
@@ -1585,6 +3127,7 @@ async function startServer() {
           type?: string;
           deviceToken?: string;
           token?: string;
+          operatorToken?: string;
           sessionKey?: string;
           host?: string;
           port?: number;
@@ -1620,7 +3163,9 @@ async function startServer() {
           set.add(ws);
 
           dev.lastSeen = new Date().toISOString();
-          const pending = dev.commands.filter((c) => c.status === 'queued');
+          const pending = dev.locked
+            ? []
+            : dev.commands.filter((c) => c.status === 'queued');
           for (const c of pending) {
             c.status = 'delivered';
           }
@@ -1630,6 +3175,7 @@ async function startServer() {
             type: 'device-ready',
             deviceId: dev.id,
             deviceName: dev.deviceName,
+            locked: Boolean(dev.locked),
           });
           if (pending.length > 0) {
             sendWsJson(ws, { type: 'commands', commands: pending });
@@ -1640,6 +3186,7 @@ async function startServer() {
 
         if (msg.type === 'workspace-auth') {
           const firebaseToken = cleanString(msg.token, 4000);
+          const operatorToken = cleanString(msg.operatorToken, 200);
           const sessionKey = cleanString(msg.sessionKey, 80).replace(
             /[^a-zA-Z0-9_-]/g,
             ''
@@ -1654,6 +3201,18 @@ async function startServer() {
                 isBoundAdmin = true;
                 adminFleetSockets.add(ws);
               }
+            }
+          }
+
+          const opCandidate =
+            operatorToken ||
+            (firebaseToken && firebaseToken.split('.').length === 2
+              ? firebaseToken
+              : '');
+          if (!boundAccountKey && opCandidate) {
+            const opId = verifyOperatorToken(opCandidate);
+            if (opId) {
+              boundAccountKey = `op_${opId}`;
             }
           }
 
@@ -1680,10 +3239,22 @@ async function startServer() {
           return;
         }
 
-        // --- WEB-SSH GATEWAY (AUTHENTICATED WORKSPACE SESSIONS ONLY) ---
+        // --- WEB-SSH GATEWAY (PRO MEMBER OR ADMIN SESSIONS ONLY) ---
         if (msg.type === 'ssh-connect') {
           if (!boundAccountKey) {
             sendWsJson(ws, { type: 'ssh:error', error: 'Authenticate workspace first.' });
+            return;
+          }
+          const eff = getEffectiveMembership(boundAccountKey, isBoundAdmin);
+          if (eff.status === 'suspended') {
+            sendWsJson(ws, { type: 'ssh:error', error: 'Account is suspended.' });
+            return;
+          }
+          if (eff.siteConfig.localMobileOnlyMode && eff.tier === 'local') {
+            sendWsJson(ws, {
+              type: 'ssh:error',
+              error: 'Pro Membership required to use the SSH Gateway.',
+            });
             return;
           }
           cleanupSsh();
@@ -1790,10 +3361,22 @@ async function startServer() {
           return;
         }
 
-        // --- MQTT IOT BRIDGE (AUTHENTICATED WORKSPACE SESSIONS ONLY) ---
+        // --- MQTT IOT BRIDGE (PRO MEMBER OR ADMIN SESSIONS ONLY) ---
         if (msg.type === 'mqtt-connect') {
           if (!boundAccountKey) {
             sendWsJson(ws, { type: 'mqtt:error', error: 'Authenticate workspace first.' });
+            return;
+          }
+          const eff = getEffectiveMembership(boundAccountKey, isBoundAdmin);
+          if (eff.status === 'suspended') {
+            sendWsJson(ws, { type: 'mqtt:error', error: 'Account is suspended.' });
+            return;
+          }
+          if (eff.siteConfig.localMobileOnlyMode && eff.tier === 'local') {
+            sendWsJson(ws, {
+              type: 'mqtt:error',
+              error: 'Pro Membership required to use the MQTT IoT Bridge.',
+            });
             return;
           }
           cleanupMqtt();
@@ -1957,13 +3540,10 @@ async function startServer() {
     }
   }, 25000);
 
-  // --- NATIVE CTRL MAIL SYSTEM (ZERO PAID APIS) ---
+  // --- NATIVE CTRL MAIL SYSTEM (PRO MEMBER / ADMIN) ---
   app.get('/api/mail/inbox', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
 
     const allMail = readMailStore();
     const inbox = allMail
@@ -2018,11 +3598,8 @@ async function startServer() {
   });
 
   app.post('/api/mail/send', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
 
     const toAddress = cleanString(req.body?.toAddress, 160).toLowerCase();
     const subject = cleanString(req.body?.subject, 160);
@@ -2104,11 +3681,8 @@ async function startServer() {
   });
 
   app.post('/api/mail/:id/read', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const store = readMailStore();
     const target = store.find(
@@ -2122,11 +3696,8 @@ async function startServer() {
   });
 
   app.delete('/api/mail/:id', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const store = readMailStore().filter(
       (m) => !(m.id === id && m.ownerAccountKey === caller.accountKey)
@@ -2234,11 +3805,8 @@ async function startServer() {
   }, 15000);
 
   app.get('/api/automation/schedules', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const items = readSchedulesStore().filter(
       (s) => s.ownerAccountKey === caller.accountKey
     );
@@ -2246,11 +3814,8 @@ async function startServer() {
   });
 
   app.post('/api/automation/schedules', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
 
     const name = cleanString(req.body?.name, 100);
     const description = cleanString(
@@ -2304,11 +3869,8 @@ async function startServer() {
   app.post(
     '/api/automation/schedules/:id/toggle',
     async (req: Request, res: Response) => {
-      const caller = await resolveCallerIdentity(req);
-      if (!caller.ok) {
-        res.status(401).json({ ok: false, error: 'Session identity required.' });
-        return;
-      }
+      const caller = await requireMemberCaller(req, res);
+      if (!caller) return;
       const id = cleanString(req.params.id, 80);
       const all = readSchedulesStore();
       const target = all.find(
@@ -2332,11 +3894,8 @@ async function startServer() {
   app.post(
     '/api/automation/schedules/:id/run',
     async (req: Request, res: Response) => {
-      const caller = await resolveCallerIdentity(req);
-      if (!caller.ok) {
-        res.status(401).json({ ok: false, error: 'Session identity required.' });
-        return;
-      }
+      const caller = await requireMemberCaller(req, res);
+      if (!caller) return;
       const id = cleanString(req.params.id, 80);
       const all = readSchedulesStore();
       const target = all.find(
@@ -2371,11 +3930,8 @@ async function startServer() {
   app.delete(
     '/api/automation/schedules/:id',
     async (req: Request, res: Response) => {
-      const caller = await resolveCallerIdentity(req);
-      if (!caller.ok) {
-        res.status(401).json({ ok: false, error: 'Session identity required.' });
-        return;
-      }
+      const caller = await requireMemberCaller(req, res);
+      if (!caller) return;
       const id = cleanString(req.params.id, 80);
       const filtered = readSchedulesStore().filter(
         (s) => !(s.id === id && s.ownerAccountKey === caller.accountKey)
@@ -2393,11 +3949,8 @@ async function startServer() {
   ];
 
   app.get('/api/automation/hooks', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const items = readHooksStore()
       .filter((h) => h.ownerAccountKey === caller.accountKey)
       .map(toPublicHook);
@@ -2405,11 +3958,8 @@ async function startServer() {
   });
 
   app.post('/api/automation/hooks', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const name = cleanString(req.body?.name, 100);
     const rawAction = cleanString(req.body?.actionType, 30) as WebhookActionType;
     const actionType = VALID_WEBHOOK_ACTIONS.includes(rawAction)
@@ -2440,11 +3990,8 @@ async function startServer() {
   });
 
   app.post('/api/automation/hooks/:id/rotate', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const all = readHooksStore();
     const target = all.find(
@@ -2461,11 +4008,8 @@ async function startServer() {
   });
 
   app.post('/api/automation/hooks/:id/toggle', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const all = readHooksStore();
     const target = all.find(
@@ -2481,11 +4025,8 @@ async function startServer() {
   });
 
   app.post('/api/automation/hooks/:id/test', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const all = readHooksStore();
     const target = all.find(
@@ -2528,11 +4069,8 @@ async function startServer() {
   });
 
   app.delete('/api/automation/hooks/:id', async (req: Request, res: Response) => {
-    const caller = await resolveCallerIdentity(req);
-    if (!caller.ok) {
-      res.status(401).json({ ok: false, error: 'Session identity required.' });
-      return;
-    }
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
     const id = cleanString(req.params.id, 80);
     const filtered = readHooksStore().filter(
       (h) => !(h.id === id && h.ownerAccountKey === caller.accountKey)

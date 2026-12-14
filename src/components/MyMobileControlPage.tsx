@@ -1,0 +1,862 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Smartphone,
+  Monitor,
+  Laptop,
+  Server,
+  ShieldCheck,
+  Lock,
+  Unlock,
+  Copy,
+  Check,
+  Share2,
+  Trash2,
+  RefreshCw,
+  Volume2,
+  Zap,
+  Vibrate,
+  MapPin,
+  Bell,
+  ExternalLink,
+  Clipboard,
+  AppWindow,
+  Send,
+  ShieldAlert,
+  Link2,
+  Search,
+} from 'lucide-react';
+import type {
+  DeviceSecurityEvent,
+  MembershipTier,
+  MobileRemoteCommandType,
+  PairedDeviceRecord,
+} from '../types';
+
+interface MyMobileControlPageProps {
+  tier: MembershipTier;
+  isGoogleSignedIn: boolean;
+  deviceRefreshNonce: number;
+  getAuthHeaders: () => Promise<Record<string, string>>;
+  onAuditEvent?: (action: string, detail: string) => void;
+  onUpgradeClick?: () => void;
+}
+
+export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
+  tier,
+  isGoogleSignedIn,
+  deviceRefreshNonce,
+  getAuthHeaders,
+  onAuditEvent,
+  onUpgradeClick,
+}) => {
+  const [devices, setDevices] = useState<PairedDeviceRecord[]>([]);
+  const [securityEvents, setSecurityEvents] = useState<DeviceSecurityEvent[]>(
+    []
+  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Pairing Generator State
+  const [pairLabel, setPairLabel] = useState('My Mobile Phone');
+  const [pairMinutes, setPairMinutes] = useState(30);
+  const [creatingPair, setCreatingPair] = useState(false);
+  const [latestPair, setLatestPair] = useState<{
+    url: string;
+    pin: string;
+  } | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  // Per-device interaction states
+  const [appSearch, setAppSearch] = useState<Record<string, string>>({});
+  const [cmdType, setCmdType] = useState<
+    Record<string, 'alert' | 'open-url' | 'clipboard-push' | 'launch-app'>
+  >({});
+  const [cmdInput, setCmdInput] = useState<Record<string, string>>({});
+  const [cmdFeedback, setCmdFeedback] = useState<Record<string, string>>({});
+  const [showSecurityLog, setShowSecurityLog] = useState(false);
+
+  const maxSlots = tier === 'admin' ? 50 : tier === 'member' ? 10 : 2;
+
+  const loadMyDevices = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/my-devices', { headers });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        devices?: PairedDeviceRecord[];
+        securityEvents?: DeviceSecurityEvent[];
+      };
+      if (res.ok && data.ok) {
+        setDevices(data.devices || []);
+        setSecurityEvents(data.securityEvents || []);
+        setError('');
+      } else {
+        setError(data.error || 'Could not load your paired devices.');
+      }
+    } catch {
+      setError('Unable to reach CTRL server.');
+    } finally {
+      setLoading(false);
+    }
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
+    void loadMyDevices();
+  }, [loadMyDevices, deviceRefreshNonce]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void loadMyDevices();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [loadMyDevices]);
+
+  const handleGeneratePairLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingPair(true);
+    setError('');
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/my-devices/pair', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          label: pairLabel.trim() || 'My Mobile Robot',
+          expiresInMinutes: pairMinutes,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        pairPath?: string;
+        pairingPin?: string;
+      };
+      if (!res.ok || !data.ok || !data.pairPath || !data.pairingPin) {
+        setError(data.error || 'Could not generate pairing link.');
+        return;
+      }
+      const fullUrl = `${window.location.origin}${data.pairPath}`;
+      setLatestPair({ url: fullUrl, pin: data.pairingPin });
+      onAuditEvent?.('Generated personal mobile pairing PIN & link', pairLabel);
+    } catch {
+      setError('Network error creating pairing link.');
+    } finally {
+      setCreatingPair(false);
+    }
+  };
+
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(key);
+      window.setTimeout(() => setCopiedField(null), 1500);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSendCommand = async (
+    deviceId: string,
+    type: MobileRemoteCommandType,
+    payload: string,
+    title = 'CTRL Mobile Command'
+  ) => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(
+        `/api/my-devices/${encodeURIComponent(deviceId)}/command`,
+        {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ type, title, payload }),
+        }
+      );
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setCmdFeedback((p) => ({
+          ...p,
+          [deviceId]: data.error || 'Command blocked or failed.',
+        }));
+      } else {
+        setCmdFeedback((p) => ({
+          ...p,
+          [deviceId]: `Dispatched ${type}: ${title}`,
+        }));
+        if (type !== 'launch-app') {
+          setCmdInput((p) => ({ ...p, [deviceId]: '' }));
+        }
+        onAuditEvent?.(`Mobile robot command (${type})`, title);
+        void loadMyDevices();
+      }
+    } catch {
+      setCmdFeedback((p) => ({
+        ...p,
+        [deviceId]: 'Network error sending command.',
+      }));
+    }
+  };
+
+  const handleToggleLock = async (device: PairedDeviceRecord) => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(
+        `/api/my-devices/${encodeURIComponent(device.id)}/lock`,
+        {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ locked: !device.locked }),
+        }
+      );
+      if (res.ok) {
+        onAuditEvent?.(
+          device.locked ? 'Unlocked device' : 'Locked device',
+          device.deviceName
+        );
+        void loadMyDevices();
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleRevokeDevice = async (device: PairedDeviceRecord) => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(
+        `/api/my-devices/${encodeURIComponent(device.id)}`,
+        {
+          method: 'DELETE',
+          headers,
+        }
+      );
+      if (res.ok) {
+        onAuditEvent?.('Revoked paired mobile robot', device.deviceName);
+        void loadMyDevices();
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Anti-Hijack Security Banner */}
+      <section className="ctrl-glass rounded-2xl p-5 border border-[#00E5FF]/25 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#00E5FF]">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                My Mobile Robot &amp; Personal App Controller
+              </h2>
+              <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                Pair your own mobile phone with a 2FA PIN, sync its mobile apps
+                to this dashboard, and launch apps, alarms, alerts, or GPS pings
+                strictly inside your own isolated account.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs font-mono text-[#00E5FF] tabular-nums">
+              Slots: {devices.length}/{maxSlots}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadMyDevices()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              />
+              <span>Sync</span>
+            </button>
+          </div>
+        </div>
+
+        {!isGoogleSignedIn && (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+            Tip: You are in a local session. Sign in with Google from the top
+            menu so your paired mobile phones stay permanently bound across
+            browsers.
+          </p>
+        )}
+
+        {tier === 'local' && onUpgradeClick && (
+          <div className="rounded-xl border border-[#7B61FF]/35 bg-[#7B61FF]/10 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+            <span className="text-slate-200">
+              Local Free Tier includes your own Mobile Robot &amp; Command
+              Center. Upgrade to Pro Membership for CTRL Mind AI, SSH/MQTT,
+              Automation, and up to 10 devices.
+            </span>
+            <button
+              type="button"
+              onClick={onUpgradeClick}
+              className="rounded-lg bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-3 py-1.5 font-semibold text-[#050B14] cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              View Membership
+            </button>
+          </div>
+        )}
+      </section>
+
+      {error && (
+        <p
+          className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+
+      {/* Step 1: Generate 2FA Pairing Link + Secret PIN */}
+      <section className="ctrl-glass rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Link2 className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+          <h3 className="text-base font-semibold text-white">
+            1. Pair Your Mobile Phone (2FA PIN Protected)
+          </h3>
+        </div>
+
+        <form
+          onSubmit={handleGeneratePairLink}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+        >
+          <div className="sm:col-span-6">
+            <label
+              htmlFor="my-pair-label"
+              className="block text-xs text-slate-400 mb-1"
+            >
+              Mobile / Device Name
+            </label>
+            <input
+              id="my-pair-label"
+              type="text"
+              value={pairLabel}
+              onChange={(e) => setPairLabel(e.target.value)}
+              placeholder="e.g. My Android Phone"
+              className="w-full rounded-xl bg-[#07101F] border border-white/10 px-3.5 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <label
+              htmlFor="my-pair-exp"
+              className="block text-xs text-slate-400 mb-1"
+            >
+              Link Valid For
+            </label>
+            <select
+              id="my-pair-exp"
+              value={pairMinutes}
+              onChange={(e) => setPairMinutes(Number(e.target.value))}
+              className="w-full rounded-xl bg-[#07101F] border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-[#00E5FF]"
+            >
+              <option value={15}>15 Minutes</option>
+              <option value={30}>30 Minutes</option>
+              <option value={120}>2 Hours</option>
+              <option value={1440}>24 Hours</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <button
+              type="submit"
+              disabled={creatingPair}
+              className="w-full rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2 text-xs sm:text-sm font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {creatingPair ? 'Generating...' : 'Generate Link & PIN'}
+            </button>
+          </div>
+        </form>
+
+        {latestPair && (
+          <div className="rounded-xl border border-[#00E5FF]/40 bg-[#050B14] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <p className="text-xs text-slate-300">
+                Open this link on your mobile phone, install/open CTRL, and
+                enter the secret 6-digit PIN below:
+              </p>
+              <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 shrink-0">
+                <span className="text-[11px] text-emerald-300 font-medium">
+                  PIN:
+                </span>
+                <span className="font-mono text-base font-bold tracking-[0.2em] text-white">
+                  {latestPair.pin}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('pin', latestPair.pin)}
+                  className="text-emerald-300 hover:text-white cursor-pointer"
+                  aria-label="Copy pairing PIN"
+                >
+                  {copiedField === 'pin' ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                readOnly
+                value={latestPair.url}
+                aria-label="Mobile pairing link"
+                className="flex-1 min-w-0 rounded-lg bg-[#07101F] border border-white/10 px-3 py-2 font-mono text-xs text-slate-200 outline-none"
+              />
+              <div className="flex gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('url', latestPair.url)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-3 py-2 text-xs font-medium text-[#00E5FF] cursor-pointer"
+                >
+                  {copiedField === 'url' ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedField === 'url' ? 'Copied' : 'Copy Link'}</span>
+                </button>
+
+                {typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator
+                        .share({
+                          title: 'CTRL Mobile Robot Pairing',
+                          text: 'Open on your phone to pair with CTRL:',
+                          url: latestPair.url,
+                        })
+                        .catch(() => {});
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200 hover:border-[#7B61FF]/40 cursor-pointer"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>Share</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Step 2: Paired Personal Mobile Robots & Installed App Launcher */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-base font-semibold text-white">
+            2. Connected Personal Devices ({devices.length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowSecurityLog((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-[#00E5FF] cursor-pointer"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            <span>
+              {showSecurityLog ? 'Hide Security Log' : 'View Security Log'} (
+              {securityEvents.length})
+            </span>
+          </button>
+        </div>
+
+        {showSecurityLog && (
+          <div className="ctrl-glass rounded-2xl p-4 space-y-2 border border-amber-500/25">
+            <p className="text-xs font-semibold text-amber-300">
+              Anti-Hijack Security &amp; Access Events
+            </p>
+            {securityEvents.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No security alerts or failed PIN attempts recorded for your
+                account.
+              </p>
+            ) : (
+              <ul className="space-y-1.5 max-h-44 overflow-y-auto text-xs">
+                {securityEvents.map((ev) => (
+                  <li
+                    key={ev.id}
+                    className="rounded-lg border border-white/8 bg-[#07101F] px-3 py-2 flex items-center justify-between gap-3"
+                  >
+                    <span className="text-slate-200">{ev.detail}</span>
+                    <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                      {new Date(ev.createdAt).toLocaleTimeString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {devices.length === 0 ? (
+          <div className="ctrl-glass rounded-2xl p-10 text-center space-y-2">
+            <Smartphone
+              className="h-8 w-8 text-[#00E5FF] mx-auto"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-medium text-white">
+              No mobile phone or device paired yet.
+            </p>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Generate a 2FA pairing link &amp; PIN above, open it on your
+              phone, and your phone&apos;s apps and remote controls will appear
+              right here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {devices.map((dev) => {
+              const Icon =
+                dev.kind === 'Mobile'
+                  ? Smartphone
+                  : dev.kind === 'Laptop'
+                    ? Laptop
+                    : dev.kind === 'Server'
+                      ? Server
+                      : Monitor;
+              const filterText = (appSearch[dev.id] || '').trim().toLowerCase();
+              const visibleApps = (dev.apps || []).filter(
+                (a) =>
+                  !filterText ||
+                  a.name.toLowerCase().includes(filterText) ||
+                  a.category.toLowerCase().includes(filterText)
+              );
+              const selectedCmdType = cmdType[dev.id] || 'alert';
+
+              return (
+                <article
+                  key={dev.id}
+                  className="ctrl-glass rounded-2xl p-5 space-y-5 border border-white/10"
+                >
+                  {/* Device Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-white/8">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/30 text-[#00E5FF]">
+                        <Icon className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-base font-semibold text-white truncate">
+                            {dev.deviceName}
+                          </h4>
+                          <span
+                            className={`text-xs font-mono ${
+                              dev.isOnline
+                                ? 'text-emerald-400'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            · {dev.isOnline ? 'Robot Online' : 'Standby'}
+                          </span>
+                          {dev.locked && (
+                            <span className="text-xs font-mono text-amber-300">
+                              · Control Locked
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 truncate">
+                          {dev.kind} · {dev.platform} · Battery: {dev.battery} ·
+                          Screen: {dev.viewport}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleLock(dev)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                          dev.locked
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                            : 'border-white/12 bg-[#07101F] text-slate-200 hover:border-[#00E5FF]/40'
+                        }`}
+                      >
+                        {dev.locked ? (
+                          <Lock className="h-3.5 w-3.5" />
+                        ) : (
+                          <Unlock className="h-3.5 w-3.5" />
+                        )}
+                        <span>{dev.locked ? 'Unlock' : 'Lock Controls'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeDevice(dev)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Revoke</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mobile System Controls Bar */}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={dev.locked}
+                      onClick={() =>
+                        void handleSendCommand(
+                          dev.id,
+                          'ring-siren',
+                          'Find Phone Alarm',
+                          'Ring Phone Siren'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-[#00E5FF]" />
+                      <span>Ring Siren</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={dev.locked}
+                      onClick={() =>
+                        void handleSendCommand(
+                          dev.id,
+                          'screen-flash',
+                          'Screen Strobe Alert',
+                          'Flash Phone Screen'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-amber-300" />
+                      <span>Flash Screen</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={dev.locked}
+                      onClick={() =>
+                        void handleSendCommand(
+                          dev.id,
+                          'vibrate',
+                          'Haptic Ping',
+                          'Vibrate Phone'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#7B61FF]/40 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Vibrate className="h-3.5 w-3.5 text-[#7B61FF]" />
+                      <span>Vibrate</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={dev.locked}
+                      onClick={() =>
+                        void handleSendCommand(
+                          dev.id,
+                          'request-location',
+                          'GPS Ping',
+                          'Request Phone Location'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-emerald-500/40 disabled:opacity-40 cursor-pointer"
+                    >
+                      <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Request GPS</span>
+                    </button>
+
+                    {dev.lastLocation && (
+                      <a
+                        href={`https://maps.google.com/?q=${dev.lastLocation.lat},${dev.lastLocation.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>
+                          GPS: {dev.lastLocation.lat.toFixed(4)},{' '}
+                          {dev.lastLocation.lng.toFixed(4)}
+                        </span>
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Mobile Installed Apps Launcher Grid */}
+                  <div className="rounded-xl border border-white/8 bg-[#07101F] p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <h5 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <AppWindow className="h-4 w-4 text-[#00E5FF]" />
+                        <span>
+                          Phone Apps List ({dev.apps?.length || 0}) — Click to
+                          Open on Mobile
+                        </span>
+                      </h5>
+
+                      <div className="relative w-full sm:w-52">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+                        <input
+                          type="text"
+                          value={appSearch[dev.id] || ''}
+                          onChange={(e) =>
+                            setAppSearch((p) => ({
+                              ...p,
+                              [dev.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Filter mobile apps..."
+                          aria-label={`Filter apps on ${dev.deviceName}`}
+                          className="w-full rounded-lg bg-[#050B14] border border-white/10 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+                        />
+                      </div>
+                    </div>
+
+                    {visibleApps.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        No matching apps synced on this device.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                        {visibleApps.map((app) => (
+                          <button
+                            key={app.id}
+                            type="button"
+                            disabled={dev.locked}
+                            onClick={() =>
+                              void handleSendCommand(
+                                dev.id,
+                                'launch-app',
+                                app.packageOrUri,
+                                app.name
+                              )
+                            }
+                            className="rounded-xl border border-white/10 bg-[#050B14] p-2.5 text-left hover:border-[#00E5FF]/50 hover:bg-[#00E5FF]/10 disabled:opacity-40 transition-colors cursor-pointer"
+                          >
+                            <p className="text-xs font-semibold text-white truncate">
+                              {app.name}
+                            </p>
+                            <p className="text-[10px] font-mono text-[#00E5FF] truncate mt-0.5">
+                              {app.category} · Launch
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Custom Remote Command Bar */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={selectedCmdType}
+                      onChange={(e) =>
+                        setCmdType((p) => ({
+                          ...p,
+                          [dev.id]: e.target.value as
+                            | 'alert'
+                            | 'open-url'
+                            | 'clipboard-push'
+                            | 'launch-app',
+                        }))
+                      }
+                      aria-label={`Custom command type for ${dev.deviceName}`}
+                      className="rounded-xl bg-[#07101F] border border-white/10 px-3 py-2 text-xs text-slate-200 outline-none focus:border-[#00E5FF]"
+                    >
+                      <option value="alert">Send Phone Alert</option>
+                      <option value="open-url">Open Web URL</option>
+                      <option value="clipboard-push">Push Clipboard Text</option>
+                      <option value="launch-app">Launch Custom App URI</option>
+                    </select>
+
+                    <div className="flex flex-1 gap-2">
+                      <input
+                        type="text"
+                        value={cmdInput[dev.id] || ''}
+                        onChange={(e) =>
+                          setCmdInput((p) => ({
+                            ...p,
+                            [dev.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          selectedCmdType === 'open-url'
+                            ? 'https://...'
+                            : selectedCmdType === 'launch-app'
+                              ? 'whatsapp://send or https://...'
+                              : 'Type alert message or clipboard text...'
+                        }
+                        className="flex-1 min-w-0 rounded-xl bg-[#07101F] border border-white/10 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+                      />
+                      <button
+                        type="button"
+                        disabled={dev.locked}
+                        onClick={() =>
+                          void handleSendCommand(
+                            dev.id,
+                            selectedCmdType,
+                            cmdInput[dev.id] || '',
+                            selectedCmdType === 'launch-app'
+                              ? 'Custom App Launch'
+                              : 'CTRL Mobile Command'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        {selectedCmdType === 'open-url' ? (
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        ) : selectedCmdType === 'clipboard-push' ? (
+                          <Clipboard className="h-3.5 w-3.5" />
+                        ) : selectedCmdType === 'alert' ? (
+                          <Bell className="h-3.5 w-3.5" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        <span>Run</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {cmdFeedback[dev.id] && (
+                    <p className="text-xs font-mono text-[#00E5FF]">
+                      {cmdFeedback[dev.id]}
+                    </p>
+                  )}
+
+                  {dev.commands.length > 0 && (
+                    <div className="border-t border-white/8 pt-3 space-y-1 text-xs text-slate-400">
+                      <p className="font-medium text-slate-300">
+                        Recent Mobile Commands
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {dev.commands.slice(0, 4).map((c) => (
+                          <span
+                            key={c.id}
+                            className="rounded-lg border border-white/8 bg-[#07101F] px-2.5 py-1 text-[11px]"
+                          >
+                            <span className="text-white">{c.title}</span> ·{' '}
+                            <span className="font-mono text-[#00E5FF]">
+                              {c.status}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

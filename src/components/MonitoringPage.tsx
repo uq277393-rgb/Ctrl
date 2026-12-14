@@ -158,14 +158,24 @@ export const MonitoringPage: React.FC<MonitoringPageProps> = ({
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-            CTRL Monitoring &amp; Data Intelligence
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Workspace analytics, real-time alerts, backup export/restore, and
-            verified execution logs across all CTRL pillars.
-          </p>
+        <div className="flex items-center gap-4">
+          <div className="hidden sm:block h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[#00E5FF]/25 bg-[#050B14]">
+            <img
+              src="/src/assets/images/ctrl_monitoring_radar_1797273650386.jpg"
+              alt="CTRL holographic telemetry and resilience observatory"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          </div>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              CTRL Monitoring &amp; Data Intelligence
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Workspace analytics, real-time alerts, backup export/restore, and
+              verified execution logs across all CTRL pillars.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">

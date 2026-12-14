@@ -136,6 +136,8 @@ export async function syncUserProfileToFirestore(user: User): Promise<void> {
         email: user.email,
         providerId,
         accountCreatedAt,
+        tier: 'local',
+        accountStatus: 'active',
         createdAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
       });
@@ -159,6 +161,8 @@ export interface FirestoreUserProfileRecord {
   email: string;
   providerId?: string;
   accountCreatedAt?: string;
+  tier?: 'local' | 'member';
+  accountStatus?: 'active' | 'suspended';
   createdAt?: string;
   lastLoginAt?: string;
 }
@@ -171,6 +175,27 @@ function timestampToIso(val: unknown): string | undefined {
     return ts.toDate().toISOString();
   }
   return undefined;
+}
+
+export async function adminUpdateUserMembershipInFirestore(
+  targetUid: string,
+  tier: 'local' | 'member',
+  accountStatus: 'active' | 'suspended'
+): Promise<void> {
+  if (!isAdminUser(auth.currentUser) || !targetUid) return;
+  const docPath = `users/${targetUid}`;
+  const ref = doc(db, 'users', targetUid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await updateDoc(ref, {
+      tier,
+      accountStatus,
+      membershipUpdatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
 }
 
 export async function fetchAllUsersFromFirestore(): Promise<
@@ -193,6 +218,9 @@ export async function fetchAllUsersFromFirestore(): Promise<
           typeof data.accountCreatedAt === 'string'
             ? data.accountCreatedAt
             : timestampToIso(data.createdAt),
+        tier: data.tier === 'member' ? 'member' : 'local',
+        accountStatus:
+          data.accountStatus === 'suspended' ? 'suspended' : 'active',
         createdAt: timestampToIso(data.createdAt),
         lastLoginAt: timestampToIso(data.lastLoginAt),
       };
