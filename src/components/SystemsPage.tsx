@@ -6,6 +6,7 @@ import {
   Code2,
   Terminal,
   Lock,
+  Users,
 } from 'lucide-react';
 import type {
   InAppViewerTarget,
@@ -18,12 +19,14 @@ import { SystemControlPage } from './SystemControlPage';
 import { ToolsPage } from './ToolsPage';
 import { DeveloperHubPage } from './DeveloperHubPage';
 import { RemoteGatewayPage } from './RemoteGatewayPage';
+import { TeamWorkspacePanel } from './TeamWorkspacePanel';
 import { MembershipLockGate } from './MembershipLockGate';
 
 type SystemsTab =
   | 'mobile-robot'
   | 'devices'
   | 'gateway'
+  | 'team'
   | 'connectors'
   | 'developer';
 
@@ -152,6 +155,20 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
 
         <button
           type="button"
+          onClick={() => setTab('team')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            tab === 'team'
+              ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Users className="h-4 w-4" aria-hidden="true" />
+          <span>Company Team (RBAC)</span>
+          {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setTab('connectors')}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
             tab === 'connectors'
@@ -212,6 +229,20 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
             sessionKey={sessionKey}
             operatorName={operatorName}
             getUserToken={getUserToken}
+            onAuditEvent={onAuditEvent}
+          />
+        )
+      ) : tab === 'team' ? (
+        proLocked ? (
+          <MembershipLockGate
+            featureName="Company Team Workspace & RBAC"
+            description="Multi-role Company Team access (Admin, Operator, Viewer) for organizations is unlocked with Personal Pro, Company Enterprise, or Admin."
+            onUpgradeClick={onNavigateMembership}
+            onMobileControlClick={() => setTab('mobile-robot')}
+          />
+        ) : (
+          <TeamWorkspacePanel
+            getAuthHeaders={getAuthHeaders}
             onAuditEvent={onAuditEvent}
           />
         )

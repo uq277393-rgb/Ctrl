@@ -44,6 +44,7 @@ const MAIL_PATH = path.resolve(DATA_DIR, 'mail.json');
 const SCHEDULES_PATH = path.resolve(DATA_DIR, 'schedules.json');
 const HOOKS_PATH = path.resolve(DATA_DIR, 'webhooks.json');
 const MEMBERSHIP_PATH = path.resolve(DATA_DIR, 'memberships.json');
+const TEAMS_PATH = path.resolve(DATA_DIR, 'teams.json');
 if (
   !STORE_PATH.startsWith(DATA_DIR + path.sep) ||
   !MIND_PATH.startsWith(DATA_DIR + path.sep) ||
@@ -51,7 +52,8 @@ if (
   !MAIL_PATH.startsWith(DATA_DIR + path.sep) ||
   !SCHEDULES_PATH.startsWith(DATA_DIR + path.sep) ||
   !HOOKS_PATH.startsWith(DATA_DIR + path.sep) ||
-  !MEMBERSHIP_PATH.startsWith(DATA_DIR + path.sep)
+  !MEMBERSHIP_PATH.startsWith(DATA_DIR + path.sep) ||
+  !TEAMS_PATH.startsWith(DATA_DIR + path.sep)
 ) {
   throw new Error('Invalid storage path configuration.');
 }
@@ -390,6 +392,35 @@ function readMembershipStore(): MembershipStoreData {
 
 function writeMembershipStore(data: MembershipStoreData): void {
   writeJsonAtomic(MEMBERSHIP_PATH, data);
+}
+
+type TeamRole = 'admin' | 'operator' | 'viewer';
+
+interface StoredTeamMember {
+  id: string;
+  emailOrHandle: string;
+  displayName: string;
+  role: TeamRole;
+  status: 'active' | 'pending';
+  addedAt: string;
+}
+
+interface StoredTeamWorkspace {
+  ownerAccountKey: string;
+  ownerDisplayName: string;
+  ownerEmail?: string;
+  organizationName: string;
+  members: StoredTeamMember[];
+  updatedAt: string;
+}
+
+function readTeamsStore(): StoredTeamWorkspace[] {
+  const parsed = readJsonSafe<unknown>(TEAMS_PATH, []);
+  return Array.isArray(parsed) ? (parsed as StoredTeamWorkspace[]) : [];
+}
+
+function writeTeamsStore(items: StoredTeamWorkspace[]): void {
+  writeJsonAtomic(TEAMS_PATH, items);
 }
 
 function recordSecurityEvent(
@@ -4152,6 +4183,190 @@ async function startServer() {
     });
   });
 
+  // --- COMPANY TEAM & ROLE-BASED ACCESS CONTROL (RBAC) ---
+  const VALID_TEAM_ROLES = new Set<TeamRole>(['admin', 'operator', 'viewer']);
+
+  app.get('/api/team', async (req: Request, res: Response) => {
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
+    const allTeams = readTeamsStore();
+    let ownTeam = allTeams.find((t) => t.ownerAccountKey === caller.accountKey);
+    if (!ownTeam) {
+      const mInfo = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      ownTeam = {
+        ownerAccountKey: caller.accountKey,
+        ownerDisplayName: caller.displayName,
+        ownerEmail: caller.email,
+        organizationName:
+          mInfo.organizationName || `${caller.displayName}'s Organization`,
+        members: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const callerEmail = (caller.email || '').trim().toLowerCase();
+    const memberOf = allTeams
+      .filter(
+        (t) =>
+          t.ownerAccountKey !== caller.accountKey &&
+          callerEmail &&
+          t.members.some(
+            (m) => m.emailOrHandle.trim().toLowerCase() === callerEmail
+          )
+      )
+      .map((t) => {
+        const match = t.members.find(
+          (m) => m.emailOrHandle.trim().toLowerCase() === callerEmail
+        );
+        return {
+          organizationName: t.organizationName,
+          ownerDisplayName: t.ownerDisplayName,
+          role: match?.role || 'viewer',
+          addedAt: match?.addedAt || t.updatedAt,
+        };
+      });
+
+    res.json({ ok: true, workspace: ownTeam, memberOf });
+  });
+
+  app.post('/api/team/organization', async (req: Request, res: Response) => {
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
+    const orgName = cleanString(req.body?.organizationName, 90);
+    if (!orgName || orgName.length < 2) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'Organization name must be at least 2 characters.' });
+      return;
+    }
+
+    const allTeams = readTeamsStore();
+    const now = new Date().toISOString();
+    let ownTeam = allTeams.find((t) => t.ownerAccountKey === caller.accountKey);
+    if (!ownTeam) {
+      ownTeam = {
+        ownerAccountKey: caller.accountKey,
+        ownerDisplayName: caller.displayName,
+        ownerEmail: caller.email,
+        organizationName: orgName,
+        members: [],
+        updatedAt: now,
+      };
+      allTeams.unshift(ownTeam);
+    } else {
+      ownTeam.organizationName = orgName;
+      ownTeam.ownerDisplayName = caller.displayName;
+      ownTeam.updatedAt = now;
+    }
+    writeTeamsStore(allTeams.slice(0, 200));
+    res.json({ ok: true, workspace: ownTeam });
+  });
+
+  app.post('/api/team/members', async (req: Request, res: Response) => {
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
+    const emailOrHandle = cleanString(req.body?.emailOrHandle, 120).toLowerCase();
+    const displayName = cleanString(req.body?.displayName, 80) || emailOrHandle;
+    const rawRole = cleanString(req.body?.role, 20) as TeamRole;
+    const role: TeamRole = VALID_TEAM_ROLES.has(rawRole) ? rawRole : 'operator';
+
+    if (!emailOrHandle || emailOrHandle.length < 3) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'Enter a valid teammate email or handle.' });
+      return;
+    }
+
+    const allTeams = readTeamsStore();
+    const now = new Date().toISOString();
+    let ownTeam = allTeams.find((t) => t.ownerAccountKey === caller.accountKey);
+    if (!ownTeam) {
+      ownTeam = {
+        ownerAccountKey: caller.accountKey,
+        ownerDisplayName: caller.displayName,
+        ownerEmail: caller.email,
+        organizationName: `${caller.displayName}'s Organization`,
+        members: [],
+        updatedAt: now,
+      };
+      allTeams.unshift(ownTeam);
+    }
+
+    if (
+      ownTeam.members.some(
+        (m) => m.emailOrHandle.toLowerCase() === emailOrHandle
+      )
+    ) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'This teammate is already in your organization.' });
+      return;
+    }
+    if (ownTeam.members.length >= 50) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'Maximum 50 teammates per company workspace.' });
+      return;
+    }
+
+    const member: StoredTeamMember = {
+      id: crypto.randomUUID(),
+      emailOrHandle,
+      displayName,
+      role,
+      status: emailOrHandle.includes('@') ? 'active' : 'pending',
+      addedAt: now,
+    };
+    ownTeam.members = [member, ...ownTeam.members];
+    ownTeam.updatedAt = now;
+    writeTeamsStore(allTeams.slice(0, 200));
+    res.json({ ok: true, workspace: ownTeam, member });
+  });
+
+  app.patch('/api/team/members/:id/role', async (req: Request, res: Response) => {
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
+    const memberId = cleanString(req.params.id, 80);
+    const rawRole = cleanString(req.body?.role, 20) as TeamRole;
+    if (!VALID_TEAM_ROLES.has(rawRole)) {
+      res.status(400).json({ ok: false, error: 'Invalid role selected.' });
+      return;
+    }
+
+    const allTeams = readTeamsStore();
+    const ownTeam = allTeams.find((t) => t.ownerAccountKey === caller.accountKey);
+    if (!ownTeam) {
+      res.status(404).json({ ok: false, error: 'Team workspace not found.' });
+      return;
+    }
+    const target = ownTeam.members.find((m) => m.id === memberId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Team member not found.' });
+      return;
+    }
+    target.role = rawRole;
+    ownTeam.updatedAt = new Date().toISOString();
+    writeTeamsStore(allTeams);
+    res.json({ ok: true, workspace: ownTeam });
+  });
+
+  app.delete('/api/team/members/:id', async (req: Request, res: Response) => {
+    const caller = await requireMemberCaller(req, res);
+    if (!caller) return;
+    const memberId = cleanString(req.params.id, 80);
+
+    const allTeams = readTeamsStore();
+    const ownTeam = allTeams.find((t) => t.ownerAccountKey === caller.accountKey);
+    if (!ownTeam) {
+      res.status(404).json({ ok: false, error: 'Team workspace not found.' });
+      return;
+    }
+    ownTeam.members = ownTeam.members.filter((m) => m.id !== memberId);
+    ownTeam.updatedAt = new Date().toISOString();
+    writeTeamsStore(allTeams);
+    res.json({ ok: true, workspace: ownTeam });
+  });
+
   // --- SEO CRAWLER ENDPOINTS ---
   const resolvePublicOrigin = (req: Request): string => {
     const configured = cleanString(process.env.APP_URL, 200).replace(/\/+$/, '');
@@ -4199,9 +4414,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req: Request, res: Response) => {
+      if (!fs.existsSync(indexHtmlPath)) {
+        res.status(503).type('text/plain').send('CTRL production bundle not built. Run npm run build.');
+        return;
+      }
+      const origin = resolvePublicOrigin(req);
+      let html = fs.readFileSync(indexHtmlPath, 'utf8');
+      html = html
+        .replace(/content="\/og-card\.jpg"/g, `content="${origin}/og-card.jpg"`)
+        .replace(
+          '</head>',
+          `  <link rel="canonical" href="${origin}/" />\n    <meta property="og:url" content="${origin}/" />\n  </head>`
+        );
+      res.type('html').send(html);
     });
   }
 

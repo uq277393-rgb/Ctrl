@@ -8,6 +8,7 @@ export type NavSection =
   | 'security'
   | 'monitoring'
   | 'membership'
+  | 'help'
   | 'admin-panel';
 
 export interface TaskItem {
@@ -540,4 +541,32 @@ export interface DeviceSecurityEvent {
   sourceIp: string;
   createdAt: string;
 }
+
+export type TeamRole = 'admin' | 'operator' | 'viewer';
+
+export interface TeamMemberRecord {
+  id: string;
+  emailOrHandle: string;
+  displayName: string;
+  role: TeamRole;
+  status: 'active' | 'pending';
+  addedAt: string;
+}
+
+export interface TeamWorkspaceRecord {
+  ownerAccountKey: string;
+  ownerDisplayName: string;
+  ownerEmail?: string;
+  organizationName: string;
+  members: TeamMemberRecord[];
+  updatedAt: string;
+}
+
+export interface TeamMembershipSummary {
+  organizationName: string;
+  ownerDisplayName: string;
+  role: TeamRole;
+  addedAt: string;
+}
+
 

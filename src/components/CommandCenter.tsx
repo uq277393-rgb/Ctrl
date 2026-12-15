@@ -21,6 +21,9 @@ import {
   Lock,
   Crown,
   Smartphone,
+  BookOpen,
+  BarChart3,
+  Activity,
 } from 'lucide-react';
 import {
   analyzeCtrlInstruction,
@@ -378,6 +381,15 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
             <span>Accounts &amp; Email</span>
             {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
           </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('help')}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:border-[#00E5FF]/50 hover:text-[#00E5FF] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+            <span>Help Center</span>
+          </button>
         </div>
       </section>
 
@@ -457,6 +469,264 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
             All modules active
           </p>
         </button>
+      </section>
+
+      {/* Live Visual Telemetry & System Graphs (Available for All Users) */}
+      <section
+        aria-label="Live telemetry graphs"
+        className="ctrl-glass rounded-2xl p-5 sm:p-6 border border-[#00E5FF]/20 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <BarChart3 className="h-5 w-5 text-[#00E5FF]" aria-hidden="true" />
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-white">
+                Live Workspace Telemetry &amp; System Graphs
+              </h2>
+              <p className="text-xs text-slate-400">
+                Real-time SVG metrics across tasks, module load, security, and
+                device readiness.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('monitoring')}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#00E5FF] hover:underline cursor-pointer self-start sm:self-auto"
+          >
+            <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Full Analytics &amp; Backups</span>
+            {proLocked && <Lock className="h-3 w-3 text-[#7B61FF]" />}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+          {/* Chart 1: Radial Task & Readiness Ring */}
+          {(() => {
+            const pct =
+              tasks.length > 0
+                ? Math.round((completedTasksCount / tasks.length) * 100)
+                : 100;
+            const r = 44;
+            const circ = 2 * Math.PI * r;
+            const dashOffset = circ - (pct / 100) * circ;
+            return (
+              <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 flex items-center gap-4">
+                <svg
+                  width="112"
+                  height="112"
+                  viewBox="0 0 112 112"
+                  className="shrink-0"
+                  role="img"
+                  aria-label={`Task completion gauge: ${pct}%`}
+                >
+                  <defs>
+                    <linearGradient
+                      id="ctrlRingGrad"
+                      x1="0%"
+                      y1="0%"
+                      x2="100%"
+                      y2="100%"
+                    >
+                      <stop offset="0%" stopColor="#00E5FF" />
+                      <stop offset="100%" stopColor="#7B61FF" />
+                    </linearGradient>
+                  </defs>
+                  <circle
+                    cx="56"
+                    cy="56"
+                    r={r}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.08)"
+                    strokeWidth="10"
+                  />
+                  <circle
+                    cx="56"
+                    cy="56"
+                    r={r}
+                    fill="none"
+                    stroke="url(#ctrlRingGrad)"
+                    strokeWidth="10"
+                    strokeLinecap="round"
+                    strokeDasharray={circ}
+                    strokeDashoffset={dashOffset}
+                    transform="rotate(-90 56 56)"
+                  />
+                  <text
+                    x="56"
+                    y="54"
+                    textAnchor="middle"
+                    fill="#FFFFFF"
+                    fontSize="20"
+                    fontWeight="700"
+                    fontFamily="monospace"
+                  >
+                    {pct}%
+                  </text>
+                  <text
+                    x="56"
+                    y="71"
+                    textAnchor="middle"
+                    fill="#94A3B8"
+                    fontSize="10"
+                  >
+                    {tasks.length > 0 ? 'TASKS' : 'READY'}
+                  </text>
+                </svg>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-mono text-[#00E5FF]">
+                    EXECUTION PULSE
+                  </p>
+                  <p className="text-sm font-semibold text-white">
+                    {tasks.length > 0
+                      ? `${completedTasksCount} of ${tasks.length} tasks done`
+                      : 'Workspace Ready'}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {notes.length} quick notes · {alerts.length} alerts
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Chart 2: 5-Pillar SVG Bar Chart */}
+          {(() => {
+            const pillars = [
+              {
+                key: 'Intel',
+                val: Math.max(1, workspace.analytics.pillarCounts.Intelligence),
+                color: '#00E5FF',
+              },
+              {
+                key: 'Core',
+                val: Math.max(1, workspace.analytics.pillarCounts.Core + devicesCount),
+                color: '#38BDF8',
+              },
+              {
+                key: 'Auto',
+                val: Math.max(1, workspace.analytics.pillarCounts.Automation + workflowsCount),
+                color: '#7B61FF',
+              },
+              {
+                key: 'Sec',
+                val: Math.max(1, workspace.analytics.pillarCounts.Security + accountsCount),
+                color: '#34D399',
+              },
+              {
+                key: 'Mon',
+                val: Math.max(1, workspace.analytics.pillarCounts.Monitoring + projectsCount),
+                color: '#A78BFA',
+              },
+            ];
+            const maxVal = Math.max(1, ...pillars.map((p) => p.val));
+            return (
+              <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono text-[#00E5FF]">
+                    5-PILLAR ACTIVITY GRAPH
+                  </span>
+                  <span className="text-slate-400 font-mono">LIVE</span>
+                </div>
+                <svg
+                  viewBox="0 0 260 92"
+                  className="w-full h-24"
+                  role="img"
+                  aria-label="Five-pillar CTRL module activity bar chart"
+                >
+                  {pillars.map((p, idx) => {
+                    const barH = Math.max(12, Math.round((p.val / maxVal) * 56));
+                    const x = 14 + idx * 50;
+                    const y = 66 - barH;
+                    return (
+                      <g key={p.key}>
+                        <rect
+                          x={x}
+                          y={10}
+                          width="28"
+                          height="56"
+                          rx="6"
+                          fill="rgba(255,255,255,0.04)"
+                        />
+                        <rect
+                          x={x}
+                          y={y}
+                          width="28"
+                          height={barH}
+                          rx="6"
+                          fill={p.color}
+                        />
+                        <text
+                          x={x + 14}
+                          y="82"
+                          textAnchor="middle"
+                          fill="#94A3B8"
+                          fontSize="10"
+                          fontFamily="monospace"
+                        >
+                          {p.key}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            );
+          })()}
+
+          {/* Chart 3: System Module Footprint Sparkline & Distribution */}
+          {(() => {
+            const bars = [
+              { label: 'Projects', count: projectsCount, pct: Math.min(100, Math.max(12, projectsCount * 20)) },
+              { label: 'Accounts & Mail', count: accountsCount + emailsCount, pct: Math.min(100, Math.max(12, (accountsCount + emailsCount) * 15)) },
+              { label: 'Devices & Flows', count: devicesCount + workflowsCount, pct: Math.min(100, Math.max(15, (devicesCount + workflowsCount) * 20)) },
+            ];
+            return (
+              <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 flex flex-col justify-between gap-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono text-[#7B61FF]">
+                    SYSTEM UTILIZATION
+                  </span>
+                  <span className="text-emerald-400 font-mono">100% HEALTH</span>
+                </div>
+                <div className="space-y-2.5">
+                  {bars.map((b) => (
+                    <div key={b.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-300">{b.label}</span>
+                        <span className="font-mono text-[#00E5FF] tabular-nums">
+                          {b.count}
+                        </span>
+                      </div>
+                      <svg
+                        viewBox="0 0 200 8"
+                        className="w-full h-2"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="0"
+                          y="0"
+                          width="200"
+                          height="8"
+                          rx="4"
+                          fill="rgba(255,255,255,0.07)"
+                        />
+                        <rect
+                          x="0"
+                          y="0"
+                          width={Math.round((b.pct / 100) * 200)}
+                          height="8"
+                          rx="4"
+                          fill="#00E5FF"
+                        />
+                      </svg>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
       </section>
 
       {/* Prominent Download App Banner */}
@@ -1130,6 +1400,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                     alt={card.alt}
                     loading="lazy"
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = '/og-card.jpg';
+                    }}
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#050B14] via-[#050B14]/25 to-transparent" />

@@ -4,21 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#050B14" />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="CTRL" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <title>CTRL – Universal Tech Control &amp; Automation Hub</title>
+    <title>CTRL – Universal Tech Control, Mobile Robot &amp; Automation Hub</title>
     <meta
       name="description"
-      content="Connect and remote-control servers, IoT devices, emails, automation webhooks, and security vaults from CTRL — one unified platform."
+      content="Remote-control your mobile phone apps, Linux servers via Web-SSH, MQTT IoT hardware, 24/7 webhooks, team RBAC, and AES-256 vaults from CTRL."
     />
     <meta
       name="keywords"
-      content="CTRL, universal tech control, Web-SSH terminal, MQTT IoT bridge, automation webhooks, 24/7 scheduler, encrypted vault, CTRL Mind, device management"
+      content="CTRL, mobile remote control, remote phone app launcher, web SSH terminal, MQTT IoT bridge, 24/7 webhook automation, encrypted password vault, enterprise device management, PWA tech hub"
     />
 <meta name="google-site-verification" content="Ph0Q0UnGBNYDh0AGqf3dHK-7dqcU_qo0j6fL53DGtJ0" />
     <meta name="author" content="CTRL Platform" />
@@ -27,36 +27,53 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CTRL" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="CTRL – Universal Tech Control &amp; Automation Hub" />
+    <meta property="og:title" content="CTRL – Universal Tech Control, Mobile Robot &amp; Automation Hub" />
     <meta
       property="og:description"
-      content="Connect and remote-control servers, IoT devices, emails, automation webhooks, and security vaults from CTRL — one unified platform."
+      content="Remote-control your mobile phone apps, Linux servers via Web-SSH, MQTT IoT hardware, 24/7 webhooks, team RBAC, and AES-256 vaults from CTRL."
     />
-    <meta property="og:image" content="/pwa-512x512.png" />
-    <meta property="og:image:alt" content="CTRL Universal Technology Control Platform" />
+    <meta property="og:image" content="/og-card.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="720" />
+    <meta property="og:image:alt" content="CTRL Universal Technology Control Hub connecting Mobile, Servers, IoT, and Security" />
 
     <!-- Twitter / X Social Cards -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CTRL – Universal Tech Control &amp; Automation Hub" />
+    <meta name="twitter:title" content="CTRL – Universal Tech Control, Mobile Robot &amp; Automation Hub" />
     <meta
       name="twitter:description"
-      content="Connect and remote-control servers, IoT devices, emails, automation webhooks, and security vaults from CTRL — one unified platform."
+      content="Remote-control your mobile phone apps, Linux servers via Web-SSH, MQTT IoT hardware, 24/7 webhooks, team RBAC, and AES-256 vaults from CTRL."
     />
-    <meta name="twitter:image" content="/pwa-512x512.png" />
+    <meta name="twitter:image" content="/og-card.jpg" />
+    <meta name="twitter:image:alt" content="CTRL Universal Technology Control Hub" />
 
-    <!-- Dynamic Canonical & OpenGraph URL Resolution -->
+    <!-- Dynamic Canonical & OpenGraph URL Resolution (fallback for client/static hosts) -->
     <script>
       (function () {
         try {
-          var canonicalUrl = window.location.origin + window.location.pathname;
-          var link = document.createElement('link');
-          link.rel = 'canonical';
-          link.href = canonicalUrl;
-          document.head.appendChild(link);
-          var ogUrl = document.createElement('meta');
-          ogUrl.setAttribute('property', 'og:url');
-          ogUrl.content = canonicalUrl;
-          document.head.appendChild(ogUrl);
+          var origin = window.location.origin;
+          var canonicalUrl = origin + window.location.pathname;
+          if (!document.querySelector('link[rel="canonical"]')) {
+            var link = document.createElement('link');
+            link.rel = 'canonical';
+            link.href = canonicalUrl;
+            document.head.appendChild(link);
+          }
+          if (!document.querySelector('meta[property="og:url"]')) {
+            var ogUrl = document.createElement('meta');
+            ogUrl.setAttribute('property', 'og:url');
+            ogUrl.content = canonicalUrl;
+            document.head.appendChild(ogUrl);
+          }
+          var ogImg = document.querySelector('meta[property="og:image"]');
+          if (ogImg && ogImg.getAttribute('content') === '/og-card.jpg') {
+            ogImg.setAttribute('content', origin + '/og-card.jpg');
+          }
+          var twImg = document.querySelector('meta[name="twitter:image"]');
+          if (twImg && twImg.getAttribute('content') === '/og-card.jpg') {
+            twImg.setAttribute('content', origin + '/og-card.jpg');
+          }
         } catch (e) {}
       })();
     </script>
@@ -65,26 +82,76 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "CTRL",
-        "alternateName": "CTRL Universal Technology Intelligence System",
-        "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "All",
-        "description": "Connect and remote-control servers, IoT devices, emails, automation webhooks, and security vaults from CTRL — one unified platform.",
-        "featureList": [
-          "Web-SSH Interactive Server Terminal",
-          "MQTT IoT Device Bridge",
-          "Incoming Webhook Trigger Gateway",
-          "24/7 Background Automation Scheduler",
-          "CTRL Mind Conceptual Intelligence",
-          "Encrypted Security Vault & TOTP 2FA",
-          "Offline Installable PWA"
-        ],
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "CTRL",
+            "alternateName": "CTRL Universal Technology Control System",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Web, Android, iOS, Windows, macOS, Linux",
+            "description": "Remote-control your mobile phone apps, Linux servers via Web-SSH, MQTT IoT hardware, 24/7 webhooks, team RBAC, and AES-256 vaults from CTRL.",
+            "featureList": [
+              "PIN-Verified Mobile Robot & App Launcher",
+              "Web-SSH Interactive Server Terminal",
+              "MQTT IoT Hardware & Sensor Bridge",
+              "Incoming Webhook Trigger Gateway",
+              "24/7 Background Automation Scheduler",
+              "Company Team Workspace & Role-Based Access Control",
+              "CTRL Mind Conceptual AI Engine",
+              "AES-256 Encrypted Vault & Live TOTP 2FA",
+              "Offline Installable PWA"
+            ],
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Local Free (Mobile Mode)",
+                "price": "0",
+                "priceCurrency": "PKR"
+              },
+              {
+                "@type": "Offer",
+                "name": "Personal Pro Monthly",
+                "price": "1299",
+                "priceCurrency": "PKR"
+              },
+              {
+                "@type": "Offer",
+                "name": "Company Enterprise Monthly",
+                "price": "5000",
+                "priceCurrency": "PKR"
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How do I control my mobile phone from the CTRL website?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Open Mobile & Systems -> My Mobile Robot, click Generate Pairing Link & PIN, open the private link on your phone, enter the 6-digit PIN, and trigger remote app launches, alerts, GPS pings, or Find-My-Phone siren safely."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is CTRL free for local users and teams?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Local Free includes dashboard tasks, notes, live telemetry, and personal Mobile Robot control for up to 2 devices. Personal Pro and Company Enterprise add Web-SSH, MQTT IoT, 24/7 webhooks, AES-256 vaults, and Company Team RBAC."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I host CTRL without missing styles or graphs?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Run npm install, then npm run build to compile Vite assets into dist/, and start the full-stack server with npm start (NODE_ENV=production tsx server.ts)."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
 
@@ -99,36 +166,14 @@
     <div id="root"></div>
     <noscript>
       <main style="max-width:720px;margin:48px auto;padding:24px;font-family:sans-serif;color:#e2e8f0;">
-        <h1>CTRL – Universal Tech Control &amp; Automation Hub</h1>
+        <h1>CTRL – Universal Tech Control, Mobile Robot &amp; Automation Hub</h1>
         <p>
-          Connect and remote-control servers via Web-SSH, manage IoT hardware over MQTT,
-          automate 24/7 workflows and incoming webhooks, organize projects and emails,
-          and protect credentials inside CTRL&apos;s encrypted security hub.
+          Remote-control mobile apps with PIN-verified security, connect Linux servers via Web-SSH,
+          manage IoT hardware over MQTT, automate 24/7 workflows and incoming webhooks,
+          collaborate with Company Team RBAC, and protect credentials inside CTRL&apos;s AES-256 security hub.
         </p>
       </main>
     </noscript>
-    <script type="module" src="/src/main.tsx"></script><script type="module">
-  // Import the functions you need from the SDKs you need
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js";
-  // TODO: Add SDKs for Firebase products that you want to use
-  // https://firebase.google.com/docs/web/setup#available-libraries
-
-  // Your web app's Firebase configuration
-  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-  const firebaseConfig = {
-    apiKey: "AIzaSyD4p5RuKQyb-V9K3r2P9H1Qi6qsHWjadGk",
-    authDomain: "ctrl-7acf9.firebaseapp.com",
-    projectId: "ctrl-7acf9",
-    storageBucket: "ctrl-7acf9.firebasestorage.app",
-    messagingSenderId: "647837451645",
-    appId: "1:647837451645:web:e6512481ff0070a3697814",
-    measurementId: "G-6G6HVV787H"
-  };
-
-  // Initialize Firebase
-  const app = initializeApp(firebaseConfig);
-  const analytics = getAnalytics(app);
-</script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

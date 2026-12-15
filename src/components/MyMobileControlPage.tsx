@@ -24,6 +24,8 @@ import {
   ShieldAlert,
   Link2,
   Search,
+  Terminal,
+  Download,
 } from 'lucide-react';
 import type {
   DeviceSecurityEvent,
@@ -74,6 +76,68 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   const [cmdInput, setCmdInput] = useState<Record<string, string>>({});
   const [cmdFeedback, setCmdFeedback] = useState<Record<string, string>>({});
   const [showSecurityLog, setShowSecurityLog] = useState(false);
+  const [showDesktopAgent, setShowDesktopAgent] = useState(false);
+
+  const desktopAgentCode = `// CTRL 24/7 Background Desktop / Server Agent (Node.js 18+, Zero Dependencies)
+// Run: CTRL_SERVER="${typeof window !== 'undefined' ? window.location.origin : 'https://your-ctrl-url'}" CTRL_PAIR_TOKEN="PASTE_TOKEN" CTRL_PAIR_PIN="123456" node ctrl-desktop-agent.mjs
+import os from 'node:os';
+
+const SERVER = (process.env.CTRL_SERVER || 'http://127.0.0.1:3000').replace(/\\/+$/, '');
+const TOKEN = process.env.CTRL_PAIR_TOKEN || '';
+const PIN = process.env.CTRL_PAIR_PIN || '';
+
+if (!TOKEN || !PIN) {
+  console.error('Set CTRL_PAIR_TOKEN and CTRL_PAIR_PIN from CTRL -> My Mobile Robot.');
+  process.exit(1);
+}
+
+async function start() {
+  const pairRes = await fetch(\`\${SERVER}/api/pair/complete\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token: TOKEN,
+      pin: PIN,
+      consent: true,
+      deviceName: os.hostname(),
+      ownerName: os.userInfo().username || 'Background Agent',
+      kind: 'Server',
+      platform: \`\${os.platform()} \${os.arch()}\`,
+      cpuCores: \`\${os.cpus().length} Threads\`,
+      memoryInfo: \`\${Math.round(os.totalmem() / 1073741824)} GB\`,
+      viewport: 'Headless Daemon',
+      battery: 'AC Power',
+      networkInfo: 'Always-On Agent',
+    }),
+  });
+  const data = await pairRes.json();
+  if (!pairRes.ok || !data.deviceToken) {
+    console.error('Pairing failed:', data.error || pairRes.status);
+    process.exit(1);
+  }
+  console.log('CTRL Background Agent paired:', data.deviceName);
+  setInterval(async () => {
+    const hb = await fetch(\`\${SERVER}/api/device/heartbeat\`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: \`Bearer \${data.deviceToken}\`,
+      },
+      body: JSON.stringify({ battery: 'AC Power', networkInfo: 'Online 24/7' }),
+    }).then((r) => r.json()).catch(() => null);
+    if (hb?.commands?.length) {
+      for (const cmd of hb.commands) {
+        console.log(\`[CTRL Command] \${cmd.type}: \${cmd.payload}\`);
+        await fetch(\`\${SERVER}/api/device/commands/\${cmd.id}/ack\`, {
+          method: 'POST',
+          headers: { Authorization: \`Bearer \${data.deviceToken}\` },
+        }).catch(() => {});
+      }
+    }
+  }, 15000);
+}
+start();
+`;
 
   const maxSlots = tier === 'admin' ? 50 : tier === 'member' ? 10 : 2;
 
@@ -453,6 +517,74 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        <div className="border-t border-white/10 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDesktopAgent((prev) => !prev)}
+            className="inline-flex items-center gap-2 text-xs font-medium text-[#7B61FF] hover:text-[#00E5FF] cursor-pointer"
+          >
+            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {showDesktopAgent
+                ? 'Hide 24/7 Desktop / Server Background Agent'
+                : 'Need 24/7 Desktop / Server Background Agent (Free)?'}
+            </span>
+          </button>
+        </div>
+
+        {showDesktopAgent && (
+          <div className="rounded-xl border border-[#7B61FF]/30 bg-[#050B14] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  Zero-Dependency Node.js Background Agent (`ctrl-desktop-agent.mjs`)
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Run on Windows, macOS, or Linux servers to stay online 24/7
+                  without keeping a browser tab open.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('agent', desktopAgentCode)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 cursor-pointer"
+                >
+                  {copiedField === 'agent' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedField === 'agent' ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([desktopAgentCode], {
+                      type: 'text/javascript',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'ctrl-desktop-agent.mjs';
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#7B61FF]/20 border border-[#7B61FF]/40 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#7B61FF]/30 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download .mjs</span>
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-40 overflow-auto rounded-lg bg-[#07101F] p-3 font-mono text-[11px] text-slate-300">
+              {desktopAgentCode}
+            </pre>
           </div>
         )}
       </section>

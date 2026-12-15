@@ -20,6 +20,7 @@ import {
   Megaphone,
   LogOut,
   ArrowLeft,
+  BookOpen,
 } from 'lucide-react';
 import {
   auth,
@@ -85,6 +86,7 @@ import { MembershipLockGate } from './components/MembershipLockGate';
 import { AdminControlCenterPage } from './components/AdminControlCenterPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
+import { HelpCenterPage } from './components/HelpCenterPage';
 
 const PRO_LOCKED_SECTIONS: NavSection[] = [
   'mind',
@@ -135,6 +137,11 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
     id: 'monitoring',
     label: 'Monitoring',
     icon: <Activity className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: 'help',
+    label: 'Help Center',
+    icon: <BookOpen className="h-4 w-4" aria-hidden="true" />,
   },
 ];
 
@@ -200,6 +207,11 @@ const SECTION_COMMANDS: Record<string, NavSection> = {
   membership: 'membership',
   upgrade: 'membership',
   pro: 'membership',
+  help: 'help',
+  guide: 'help',
+  faq: 'help',
+  docs: 'help',
+  support: 'help',
   admin: 'admin-panel',
 };
 
@@ -2563,6 +2575,13 @@ export default function App() {
                   getAuthHeaders={getAuthHeaders}
                   onMembershipRefresh={refreshMembershipStatus}
                   onOpenMobileRobot={() => setActiveSection('systems')}
+                />
+              )}
+
+              {activeSection === 'help' && (
+                <HelpCenterPage
+                  isAdmin={isAdmin}
+                  onNavigate={setActiveSection}
                 />
               )}
 
