@@ -408,6 +408,10 @@ export interface SiteGovernanceConfig {
   localMobileOnlyMode: boolean;
   allowOperatorLogins: boolean;
   broadcastMessage: string;
+  latestAppVersion?: string;
+  apkDownloadUrl?: string;
+  updateReleaseNotes?: string;
+  updateAnnouncedAt?: string;
   updatedAt: string;
 }
 

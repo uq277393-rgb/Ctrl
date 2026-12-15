@@ -286,6 +286,10 @@ interface SiteGovernanceConfig {
   localMobileOnlyMode: boolean;
   allowOperatorLogins: boolean;
   broadcastMessage: string;
+  latestAppVersion?: string;
+  apkDownloadUrl?: string;
+  updateReleaseNotes?: string;
+  updateAnnouncedAt?: string;
   updatedAt: string;
 }
 
@@ -368,6 +372,10 @@ const DEFAULT_SITE_CONFIG: SiteGovernanceConfig = {
   localMobileOnlyMode: true,
   allowOperatorLogins: true,
   broadcastMessage: '',
+  latestAppVersion: '2.4.0',
+  apkDownloadUrl: '',
+  updateReleaseNotes: '',
+  updateAnnouncedAt: '',
   updatedAt: new Date(0).toISOString(),
 };
 
@@ -1264,6 +1272,15 @@ async function startServer() {
   app.post('/api/admin/site-config', requireAdmin, (req: Request, res: Response) => {
     const mStore = readMembershipStore();
     const prevBroadcast = mStore.siteConfig.broadcastMessage;
+    const prevAnnouncedAt = mStore.siteConfig.updateAnnouncedAt || '';
+    const rawApkUrl =
+      typeof req.body?.apkDownloadUrl === 'string'
+        ? req.body.apkDownloadUrl.trim().slice(0, 500)
+        : mStore.siteConfig.apkDownloadUrl || '';
+    const safeApkUrl =
+      !rawApkUrl || isValidHttpUrl(rawApkUrl) || rawApkUrl.startsWith('/')
+        ? rawApkUrl
+        : mStore.siteConfig.apkDownloadUrl || '';
     const nextConfig: SiteGovernanceConfig = {
       maintenanceMode:
         typeof req.body?.maintenanceMode === 'boolean'
@@ -1286,6 +1303,19 @@ async function startServer() {
         typeof req.body?.broadcastMessage === 'string'
           ? req.body.broadcastMessage.trim().slice(0, 260)
           : mStore.siteConfig.broadcastMessage,
+      latestAppVersion:
+        typeof req.body?.latestAppVersion === 'string'
+          ? req.body.latestAppVersion.trim().slice(0, 40)
+          : mStore.siteConfig.latestAppVersion || '2.4.0',
+      apkDownloadUrl: safeApkUrl,
+      updateReleaseNotes:
+        typeof req.body?.updateReleaseNotes === 'string'
+          ? req.body.updateReleaseNotes.trim().slice(0, 320)
+          : mStore.siteConfig.updateReleaseNotes || '',
+      updateAnnouncedAt:
+        typeof req.body?.updateAnnouncedAt === 'string'
+          ? req.body.updateAnnouncedAt.trim().slice(0, 64)
+          : prevAnnouncedAt,
       updatedAt: new Date().toISOString(),
     };
     mStore.siteConfig = nextConfig;
@@ -1301,6 +1331,23 @@ async function startServer() {
             type: 'site:broadcast',
             message: nextConfig.broadcastMessage,
             at: nextConfig.updatedAt,
+          });
+        }
+      }
+    }
+
+    if (
+      nextConfig.updateAnnouncedAt &&
+      nextConfig.updateAnnouncedAt !== prevAnnouncedAt
+    ) {
+      for (const [, set] of workspaceSockets) {
+        for (const ws of set) {
+          sendWsJson(ws, {
+            type: 'app:update-available',
+            latestAppVersion: nextConfig.latestAppVersion,
+            apkDownloadUrl: nextConfig.apkDownloadUrl,
+            updateReleaseNotes: nextConfig.updateReleaseNotes,
+            updateAnnouncedAt: nextConfig.updateAnnouncedAt,
           });
         }
       }
@@ -4429,7 +4476,27 @@ async function startServer() {
       );
   });
 
-  // --- HEALTH CHECK & GLOBAL ERROR RESILIENCE ---
+  // --- HEALTH CHECK & LIVE VERSION MANIFEST ---
+  app.get('/version.json', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const distVersionPath = path.resolve(process.cwd(), 'dist', 'version.json');
+    if (IS_PROD && fs.existsSync(distVersionPath)) {
+      try {
+        const raw = fs.readFileSync(distVersionPath, 'utf8');
+        res.type('application/json').send(raw);
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    const mStore = readMembershipStore();
+    res.json({
+      buildId: 'dev',
+      appVersion: mStore.siteConfig.latestAppVersion || '2.4.0',
+      releasedAt: new Date().toISOString(),
+    });
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,

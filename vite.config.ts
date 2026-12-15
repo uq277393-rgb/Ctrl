@@ -6,12 +6,20 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildId =
+    process.env.CTRL_BUILD_ID ||
+    new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+  const releasedAt = new Date().toISOString();
+
   return {
+    define: {
+      __CTRL_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'apple-touch-icon.png',
           'icon.svg',
@@ -59,7 +67,15 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api/, /^\/ws/, /^\/__/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
+          globIgnores: ['**/version.json'],
+          navigateFallbackDenylist: [
+            /^\/api/,
+            /^\/ws/,
+            /^\/__/,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+            /^\/version\.json$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -112,6 +128,13 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify({ buildId, appVersion: '2.4.0', releasedAt }, null, 2),
+              'utf8'
+            );
           }
         },
       },

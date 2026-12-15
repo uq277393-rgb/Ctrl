@@ -13,6 +13,7 @@ import {
   Radio,
   Power,
 } from 'lucide-react';
+import { getWebSocketUrl } from '../utils/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
 interface RemoteGatewayPageProps {
@@ -137,10 +138,9 @@ export const RemoteGatewayPage: React.FC<RemoteGatewayPageProps> = ({
     }
 
     const token = await getUserToken();
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(getWebSocketUrl());
       wsRef.current = ws;
 
       const timeout = window.setTimeout(() => {

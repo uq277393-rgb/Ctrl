@@ -24,6 +24,7 @@ import {
   Terminal,
   Sun,
 } from 'lucide-react';
+import { getWebSocketUrl } from '../utils/api';
 import type {
   DeviceKind,
   MobileAppCategory,
@@ -613,8 +614,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
     const connectWs = () => {
       if (cancelled) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws = new WebSocket(getWebSocketUrl());
 
       ws.addEventListener('open', () => {
         ws?.send(

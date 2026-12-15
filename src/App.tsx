@@ -33,6 +33,7 @@ import {
   loadWorkspaceFromFirestore,
   saveWorkspaceToFirestore,
 } from './firebase';
+import { getWebSocketUrl } from './utils/api';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
   analyzeCtrlInstruction,
@@ -89,6 +90,8 @@ import { AdminControlCenterPage } from './components/AdminControlCenterPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { HelpCenterPage } from './components/HelpCenterPage';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import { useAppUpdate } from './hooks/useAppUpdate';
 
 const PRO_LOCKED_SECTIONS: NavSection[] = [
   'mind',
@@ -357,10 +360,28 @@ export default function App() {
         localMobileOnlyMode: true,
         allowOperatorLogins: true,
         broadcastMessage: '',
+        latestAppVersion: '2.4.0',
+        apkDownloadUrl: '',
+        updateReleaseNotes: '',
+        updateAnnouncedAt: '',
         updatedAt: '',
       },
       myRequests: [],
     });
+
+  const {
+    isPopupOpen: isUpdatePopupOpen,
+    latestVersionLabel,
+    apkDownloadUrl,
+    releaseNotes: updateReleaseNotes,
+    isApplying: isApplyingUpdate,
+    triggerLiveUpdate,
+    applyUpdate,
+    skipUpdate,
+  } = useAppUpdate(membershipStatus.siteConfig);
+
+  const triggerLiveUpdateRef = useRef(triggerLiveUpdate);
+  triggerLiveUpdateRef.current = triggerLiveUpdate;
 
   const cloudHydratedUidRef = useRef<string | null>(null);
   const initialSessionKey = useMemo(() => createId(), []);
@@ -1984,8 +2005,7 @@ export default function App() {
       const token = firebaseUser ? await firebaseUser.getIdToken() : null;
       if (cancelled) return;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws = new WebSocket(getWebSocketUrl());
 
       ws.addEventListener('open', () => {
         ws?.send(
@@ -2010,6 +2030,10 @@ export default function App() {
             target?: string;
             summary?: string;
             entry?: { ok?: boolean; detail?: string };
+            latestAppVersion?: string;
+            apkDownloadUrl?: string;
+            updateReleaseNotes?: string;
+            updateAnnouncedAt?: string;
           };
 
           if (msg.type === 'membership:updated') {
@@ -2017,6 +2041,14 @@ export default function App() {
             setAlertMessage(
               'Your CTRL Membership status was updated.'
             );
+          } else if (msg.type === 'app:update-available') {
+            void refreshMembershipStatus();
+            triggerLiveUpdateRef.current({
+              latestAppVersion: msg.latestAppVersion,
+              apkDownloadUrl: msg.apkDownloadUrl,
+              updateReleaseNotes: msg.updateReleaseNotes,
+              updateAnnouncedAt: msg.updateAnnouncedAt || new Date().toISOString(),
+            });
           } else if (msg.type === 'site:broadcast') {
             void refreshMembershipStatus();
             if (typeof msg.message === 'string' && msg.message.trim()) {
@@ -2187,12 +2219,23 @@ export default function App() {
 
   if (!userName && !firebaseUser) {
     return (
-      <LoginModal
-        onLogin={handleLogin}
-        onGoogleLogin={handleGoogleLogin}
-        onGoogleRedirectLogin={handleGoogleRedirectLogin}
-        externalGoogleError={googleAuthError}
-      />
+      <>
+        <LoginModal
+          onLogin={handleLogin}
+          onGoogleLogin={handleGoogleLogin}
+          onGoogleRedirectLogin={handleGoogleRedirectLogin}
+          externalGoogleError={googleAuthError}
+        />
+        <AppUpdateModal
+          open={isUpdatePopupOpen}
+          latestVersion={latestVersionLabel}
+          releaseNotes={updateReleaseNotes}
+          apkDownloadUrl={apkDownloadUrl}
+          isApplying={isApplyingUpdate}
+          onUpdate={() => void applyUpdate()}
+          onSkip={skipUpdate}
+        />
+      </>
     );
   }
 
@@ -2693,6 +2736,17 @@ export default function App() {
       <CtrlAlertBanner
         message={alertMessage}
         onDismiss={() => setAlertMessage(null)}
+      />
+
+      {/* App / Web Update Popup (with Update Now, Skip & Cross buttons) */}
+      <AppUpdateModal
+        open={isUpdatePopupOpen}
+        latestVersion={latestVersionLabel}
+        releaseNotes={updateReleaseNotes}
+        apkDownloadUrl={apkDownloadUrl}
+        isApplying={isApplyingUpdate}
+        onUpdate={() => void applyUpdate()}
+        onSkip={skipUpdate}
       />
 
       {/* Offline Resilience Banner */}

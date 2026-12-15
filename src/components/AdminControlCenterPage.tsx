@@ -90,6 +90,10 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     localMobileOnlyMode: true,
     allowOperatorLogins: true,
     broadcastMessage: '',
+    latestAppVersion: '2.4.0',
+    apkDownloadUrl: '',
+    updateReleaseNotes: '',
+    updateAnnouncedAt: '',
     updatedAt: '',
   });
   const [memberships, setMemberships] = useState<
@@ -634,6 +638,78 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
                     Clear
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* App & APK Update Release Push */}
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <RefreshCw className="h-4 w-4 text-[#00E5FF]" />
+                  <span>App &amp; APK Update Notification Push</span>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  Website updates sync automatically to PWA; push here to notify
+                  app &amp; APK users immediately.
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={siteConfig.latestAppVersion || ''}
+                  onChange={(e) =>
+                    setSiteConfig((p) => ({
+                      ...p,
+                      latestAppVersion: e.target.value,
+                    }))
+                  }
+                  aria-label="Latest App or APK version"
+                  placeholder="Version (e.g. 2.5.0)"
+                  className="rounded-xl bg-[#07101F] border border-white/10 px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+                />
+                <input
+                  type="url"
+                  value={siteConfig.apkDownloadUrl || ''}
+                  onChange={(e) =>
+                    setSiteConfig((p) => ({
+                      ...p,
+                      apkDownloadUrl: e.target.value,
+                    }))
+                  }
+                  aria-label="Optional APK download URL"
+                  placeholder="Optional APK download link (https://...)"
+                  className="rounded-xl bg-[#07101F] border border-white/10 px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={siteConfig.updateReleaseNotes || ''}
+                  onChange={(e) =>
+                    setSiteConfig((p) => ({
+                      ...p,
+                      updateReleaseNotes: e.target.value,
+                    }))
+                  }
+                  aria-label="Update release notes"
+                  placeholder="What changed in this update? (shown in user popup)"
+                  className="flex-1 rounded-xl bg-[#07101F] border border-white/10 px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#00E5FF]"
+                />
+                <button
+                  type="button"
+                  disabled={savingConfig}
+                  onClick={() =>
+                    void handleSaveSiteConfig({
+                      latestAppVersion: siteConfig.latestAppVersion || '2.4.0',
+                      apkDownloadUrl: siteConfig.apkDownloadUrl || '',
+                      updateReleaseNotes: siteConfig.updateReleaseNotes || '',
+                      updateAnnouncedAt: new Date().toISOString(),
+                    })
+                  }
+                  className="rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2.5 text-xs font-semibold text-[#050B14] cursor-pointer whitespace-nowrap"
+                >
+                  Notify App Users
+                </button>
               </div>
             </div>
           </section>
