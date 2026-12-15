@@ -2,6 +2,8 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -326,6 +328,7 @@ export default function App() {
     subject: string;
   } | null>(null);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
+  const [googleAuthError, setGoogleAuthError] = useState<string>('');
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [trainedMindSkills, setTrainedMindSkills] = useState<MindSkill[]>([]);
@@ -418,20 +421,64 @@ export default function App() {
     [setAuditLogs]
   );
 
+  const syncedProfileUidRef = useRef<string | null>(null);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
       if (user) {
+        setGoogleAuthError('');
         const display =
           user.displayName?.trim() ||
           user.email?.split('@')[0] ||
           'Operator';
         setUserName((prev) => prev || display);
+        if (syncedProfileUidRef.current !== user.uid) {
+          syncedProfileUidRef.current = user.uid;
+          void syncUserProfileToFirestore(user).catch(() => {
+            // Non-blocking profile sync
+          });
+        }
+      } else {
+        syncedProfileUidRef.current = null;
       }
     });
     return unsubscribe;
   }, [setUserName]);
+
+  useEffect(() => {
+    let active = true;
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (!active || !result?.user) return;
+        const user = result.user;
+        const display =
+          user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
+        setUserName(display);
+        setGoogleAuthError('');
+        appendAuditLog(
+          'Security',
+          isAdminUser(user)
+            ? 'Verified Admin session authorized'
+            : 'Google account signed in (redirect)',
+          user.email || display
+        );
+        void syncUserProfileToFirestore(user).catch(() => {
+          // Non-blocking profile sync
+        });
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : String(err || '');
+        if (msg) {
+          setGoogleAuthError(msg);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [setUserName, appendAuditLog]);
 
   const isAdmin = authReady && isAdminUser(firebaseUser);
   const effectiveTier = isAdmin ? 'admin' : membershipStatus.tier;
@@ -473,7 +520,8 @@ export default function App() {
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/membership/status', { headers });
-      if (!res.ok) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) return;
       const data = (await res.json()) as Partial<MembershipStatusPayload> & {
         ok?: boolean;
       };
@@ -498,7 +546,7 @@ export default function App() {
         });
       }
     } catch {
-      // Offline fallback remains clean
+      // Offline / static-host fallback remains clean
     }
   }, [getAuthHeaders]);
 
@@ -508,6 +556,8 @@ export default function App() {
     let cancelled = false;
     fetch('/api/session/operator', { method: 'POST' })
       .then(async (res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return;
         const data = (await res.json()) as {
           ok?: boolean;
           operatorToken?: string;
@@ -522,7 +572,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Retry on next state update
+        // Retry on next state update or run cleanly in static mode
       });
     return () => {
       cancelled = true;
@@ -540,6 +590,7 @@ export default function App() {
 
   const handleLogin = useCallback(
     (name: string) => {
+      setGoogleAuthError('');
       setUserName(name);
       appendAuditLog(
         'Security',
@@ -551,22 +602,45 @@ export default function App() {
   );
 
   const handleGoogleLogin = useCallback(async () => {
-    const credential = await signInWithPopup(auth, googleProvider);
-    const user = credential.user;
-    const display =
-      user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
-    setUserName(display);
-    appendAuditLog(
-      'Security',
-      isAdminUser(user)
-        ? 'Verified Admin session authorized'
-        : 'Google account signed in',
-      user.email || display
-    );
-    void syncUserProfileToFirestore(user).catch(() => {
-      // Non-blocking profile sync; structured error already logged by handleFirestoreError
-    });
+    setGoogleAuthError('');
+    try {
+      const credential = await signInWithPopup(auth, googleProvider);
+      const user = credential.user;
+      const display =
+        user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
+      setUserName(display);
+      appendAuditLog(
+        'Security',
+        isAdminUser(user)
+          ? 'Verified Admin session authorized'
+          : 'Google account signed in',
+        user.email || display
+      );
+      void syncUserProfileToFirestore(user).catch(() => {
+        // Non-blocking profile sync; structured error already logged by handleFirestoreError
+      });
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMessage = err instanceof Error ? err.message : String(err || '');
+      if (
+        code.includes('popup-blocked') ||
+        code.includes('operation-not-supported-in-this-environment') ||
+        rawMessage.includes('popup-blocked')
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   }, [setUserName, appendAuditLog]);
+
+  const handleGoogleRedirectLogin = useCallback(async () => {
+    setGoogleAuthError('');
+    await signInWithRedirect(auth, googleProvider);
+  }, []);
 
   const handleLogout = useCallback(() => {
     void signOut(auth);
@@ -2113,7 +2187,12 @@ export default function App() {
 
   if (!userName && !firebaseUser) {
     return (
-      <LoginModal onLogin={handleLogin} onGoogleLogin={handleGoogleLogin} />
+      <LoginModal
+        onLogin={handleLogin}
+        onGoogleLogin={handleGoogleLogin}
+        onGoogleRedirectLogin={handleGoogleRedirectLogin}
+        externalGoogleError={googleAuthError}
+      />
     );
   }
 

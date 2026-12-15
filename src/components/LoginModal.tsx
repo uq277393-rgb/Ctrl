@@ -1,18 +1,32 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowRight, ShieldCheck, Copy, Check, AlertTriangle } from 'lucide-react';
+import {
+  ArrowRight,
+  ShieldCheck,
+  Copy,
+  Check,
+  AlertTriangle,
+  ExternalLink,
+  RefreshCw,
+} from 'lucide-react';
+import { FIREBASE_PROJECT_ID } from '../firebase';
 import { PWAInstallBanner } from './PWAInstallButton';
 
 interface LoginModalProps {
   onLogin: (name: string) => void;
   onGoogleLogin: () => Promise<void>;
+  onGoogleRedirectLogin: () => Promise<void>;
+  externalGoogleError?: string;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   onLogin,
   onGoogleLogin,
+  onGoogleRedirectLogin,
+  externalGoogleError,
 }) => {
   const [nameInput, setNameInput] = useState('');
-  const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [googleError, setGoogleError] = useState('');
   const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
   const [copiedHost, setCopiedHost] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -22,21 +36,68 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     inputRef.current?.focus();
   }, []);
 
+  const classifyGoogleError = (rawMessage: string, code = '') => {
+    const combined = `${code} ${rawMessage}`;
+    if (
+      combined.includes('unauthorized-domain') ||
+      combined.includes('auth/unauthorized-domain')
+    ) {
+      const host =
+        typeof window !== 'undefined'
+          ? window.location.hostname
+          : 'current domain';
+      setUnauthorizedHost(host);
+      setGoogleError(
+        `Domain "${host}" is not authorized yet in active Firebase project "${FIREBASE_PROJECT_ID}".`
+      );
+      return;
+    }
+    if (combined.includes('popup-blocked')) {
+      setGoogleError(
+        'Popup was blocked by browser. Use the Redirect Sign-In button below or enter an Operator Name.'
+      );
+      return;
+    }
+    if (combined.includes('popup-closed-by-user')) {
+      setGoogleError(
+        'Google popup closed before sign-in finished. Try again or use Redirect Sign-In below.'
+      );
+      return;
+    }
+    if (combined.includes('network-request-failed')) {
+      setGoogleError(
+        'Network error reaching Google Auth. Check internet connection or ad-blocker and try again.'
+      );
+      return;
+    }
+    setGoogleError(
+      rawMessage || 'Google sign-in could not complete. Try Redirect Sign-In or Operator mode below.'
+    );
+  };
+
+  useEffect(() => {
+    if (externalGoogleError) {
+      classifyGoogleError(externalGoogleError);
+    }
+  }, [externalGoogleError]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = nameInput.trim();
     if (!trimmed) {
-      setError('Please enter your name to continue.');
+      setFormError('Please enter your name to continue.');
       inputRef.current?.focus();
       return;
     }
-    setError('');
+    setFormError('');
+    setGoogleError('');
     setUnauthorizedHost(null);
     onLogin(trimmed);
   };
 
   const handleGoogle = async () => {
-    setError('');
+    setFormError('');
+    setGoogleError('');
     setUnauthorizedHost(null);
     setGoogleBusy(true);
     try {
@@ -47,33 +108,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           ? String((err as { code?: unknown }).code || '')
           : '';
       const rawMessage = err instanceof Error ? err.message : String(err || '');
-
-      if (
-        code.includes('unauthorized-domain') ||
-        rawMessage.includes('auth/unauthorized-domain')
-      ) {
-        const host =
-          typeof window !== 'undefined' ? window.location.hostname : 'current domain';
-        setUnauthorizedHost(host);
-        setError(
-          `This preview domain (${host}) needs authorization in Firebase Authentication before Google popup sign-in can complete.`
-        );
-      } else if (
-        code.includes('popup-blocked') ||
-        rawMessage.includes('popup-blocked')
-      ) {
-        setError(
-          'Browser blocked the Google sign-in popup. Please allow popups for this site or continue with an operator name below.'
-        );
-      } else if (
-        code.includes('popup-closed-by-user') ||
-        rawMessage.includes('popup-closed-by-user')
-      ) {
-        setError('Google sign-in popup was closed before completing.');
-      } else {
-        setError(rawMessage || 'Google sign-in was cancelled or blocked.');
-      }
+      classifyGoogleError(rawMessage, code);
     } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleRedirect = async () => {
+    setFormError('');
+    setGoogleError('');
+    setUnauthorizedHost(null);
+    setGoogleBusy(true);
+    try {
+      await onGoogleRedirectLogin();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMessage = err instanceof Error ? err.message : String(err || '');
+      classifyGoogleError(rawMessage, code);
       setGoogleBusy(false);
     }
   };
@@ -112,6 +166,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             src="/src/assets/images/ctrl_universal_nexus_1797187966460.jpg"
             alt="CTRL universal connected technology nexus"
             referrerPolicy="no-referrer"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).src = '/og-card.jpg';
+            }}
             className="h-full w-full object-cover opacity-85"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0A1322] via-[#0A1322]/45 to-transparent" />
@@ -154,24 +211,45 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               Sign in to CTRL
             </h1>
             <p className="text-sm text-slate-400 leading-relaxed">
-              Sign in with your Google account to sync your CTRL workspace across
-              devices, or enter an operator name to start right away.
+              Sign in with Google to sync your CTRL workspace across devices, or
+              enter an operator name below to start immediately.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleGoogle}
-            disabled={googleBusy}
-            className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            <ShieldCheck className="h-4 w-4 text-[#050B14]" aria-hidden="true" />
-            <span>{googleBusy ? 'Signing in...' : 'Sign in with Google'}</span>
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleGoogle}
+              disabled={googleBusy}
+              className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="h-4 w-4 text-[#050B14]" aria-hidden="true" />
+              <span>{googleBusy ? 'Signing in...' : 'Sign in with Google'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleRedirect()}
+              disabled={googleBusy}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-4 py-2 text-xs font-medium text-slate-300 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Mobile / Popup Blocked? Use Google Redirect Sign-In</span>
+            </button>
+          </div>
+
+          {googleError && !unauthorizedHost && (
+            <p
+              className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 leading-relaxed"
+              role="alert"
+            >
+              {googleError}
+            </p>
+          )}
 
           {unauthorizedHost && (
             <div
-              className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-100 space-y-2"
+              className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-100 space-y-2.5"
               role="alert"
             >
               <div className="flex items-start gap-2">
@@ -179,13 +257,23 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   className="h-4 w-4 text-amber-400 shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <p className="leading-relaxed">
-                  Add this domain under{' '}
-                  <strong className="text-white">
-                    Firebase Authentication &rarr; Settings &rarr; Authorized domains
-                  </strong>
-                  , or approve the Firebase setup prompt:
-                </p>
+                <div className="space-y-1">
+                  <p className="leading-relaxed">
+                    Add this domain inside Firebase project{' '}
+                    <strong className="font-mono text-[#00E5FF]">
+                      {FIREBASE_PROJECT_ID}
+                    </strong>{' '}
+                    under{' '}
+                    <strong className="text-white">
+                      Authentication &rarr; Settings &rarr; Authorized domains
+                    </strong>
+                    :
+                  </p>
+                  <p className="text-[11px] text-amber-200/80">
+                    Note: Registering it in a different Firebase project will
+                    not unlock this app unless re-provisioned to that project.
+                  </p>
+                </div>
               </div>
               <div className="flex items-center justify-between gap-2 rounded-lg bg-[#050B14]/80 border border-white/10 px-2.5 py-1.5 font-mono text-[11px] text-[#00E5FF]">
                 <span className="truncate">{unauthorizedHost}</span>
@@ -202,6 +290,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <span>{copiedHost ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
+              <a
+                href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#00E5FF] hover:underline"
+              >
+                <span>Open Firebase Authorized Domains ({FIREBASE_PROJECT_ID})</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
             </div>
           )}
 
@@ -225,15 +322,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 value={nameInput}
                 onChange={(e) => {
                   setNameInput(e.target.value);
-                  if (error) setError('');
+                  if (formError) setFormError('');
                 }}
                 placeholder="Enter Your Name (e.g. Boss)"
                 autoComplete="name"
                 className="w-full rounded-xl bg-[#07101F] border border-white/12 px-4 py-3 text-base text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
               />
-              {error && !unauthorizedHost && (
+              {formError && (
                 <p className="mt-2 text-xs text-rose-400" role="alert">
-                  {error}
+                  {formError}
                 </p>
               )}
             </div>

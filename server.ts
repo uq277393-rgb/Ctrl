@@ -1096,6 +1096,40 @@ async function startServer() {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '256kb' }));
 
+  const configuredOrigin = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const trustedOrigins = new Set<string>([
+    'https://ctrl.uq277393.workers.dev',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    ...(configuredOrigin ? [configuredOrigin] : []),
+  ]);
+
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+    if (
+      reqOrigin &&
+      (trustedOrigins.has(reqOrigin) ||
+        reqOrigin.endsWith('.run.app') ||
+        reqOrigin.endsWith('.workers.dev'))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+      );
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-CTRL-Session, X-CTRL-Name, X-CTRL-Operator-Token'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // --- HTTP SERVER & REAL-TIME WEBSOCKET REGISTRIES ---
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
