@@ -27,6 +27,7 @@ import {
   Terminal,
   Download,
 } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 import type {
   DeviceSecurityEvent,
   MembershipTier,
@@ -144,7 +145,7 @@ start();
   const loadMyDevices = useCallback(async () => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/my-devices', { headers });
+      const res = await fetch(apiUrl('/api/my-devices'), { headers });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
@@ -182,7 +183,7 @@ start();
     setError('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/my-devices/pair', {
+      const res = await fetch(apiUrl('/api/my-devices/pair'), {
         method: 'POST',
         headers: {
           ...headers,

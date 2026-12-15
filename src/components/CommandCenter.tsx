@@ -323,13 +323,21 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
     setNoteError('');
   };
 
+  const currentHour = new Date().getHours();
+  const greeting =
+    currentHour < 12
+      ? 'Good Morning'
+      : currentHour < 17
+        ? 'Good Afternoon'
+        : 'Good Evening';
+
   return (
     <div className="space-y-8">
       {/* Greeting Header */}
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white text-balance">
-            Good Evening, {userName}
+            {greeting}, {userName}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
             CTRL Unified Workspace · {formattedDate} ·{' '}

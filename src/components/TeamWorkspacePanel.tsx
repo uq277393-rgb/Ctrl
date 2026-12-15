@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 import type {
   TeamMembershipSummary,
   TeamRole,
@@ -38,7 +39,7 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
   const loadTeam = useCallback(async () => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/team', { headers });
+      const res = await fetch(apiUrl('/api/team'), { headers });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
@@ -76,7 +77,7 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/team/organization', {
+      const res = await fetch(apiUrl('/api/team/organization'), {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ organizationName: cleaned }),
@@ -112,7 +113,7 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/team/members', {
+      const res = await fetch(apiUrl('/api/team/members'), {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
