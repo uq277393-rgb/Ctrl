@@ -33,7 +33,7 @@ import {
   loadWorkspaceFromFirestore,
   saveWorkspaceToFirestore,
 } from './firebase';
-import { getWebSocketUrl } from './utils/api';
+import { apiFetch, getWebSocketUrl, readApiJson } from './utils/api';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
   analyzeCtrlInstruction,
@@ -319,7 +319,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state && typeof e.state === 'object' && 'ctrlPublicView' in e.state) {
+        return;
+      }
       handleGoBack();
     };
     window.addEventListener('popstate', onPopState);
@@ -395,12 +398,12 @@ export default function App() {
 
   const refreshMindSkills = useCallback(async () => {
     try {
-      const res = await fetch('/api/mind/skills');
-      const data = (await res.json()) as {
+      const res = await apiFetch('/api/mind/skills');
+      const data = await readApiJson<{
         ok?: boolean;
         trainedSkills?: MindSkill[];
         disabledBuiltinIds?: string[];
-      };
+      }>(res);
       if (data.ok) {
         setTrainedMindSkills(data.trainedSkills || []);
         setDisabledBuiltinMindIds(data.disabledBuiltinIds || []);
@@ -513,10 +516,44 @@ export default function App() {
     return firebaseUser.getIdToken();
   }, [firebaseUser]);
 
+  const operatorTokenPromiseRef = useRef<Promise<string | null> | null>(null);
+
+  const ensureOperatorToken = useCallback(async (): Promise<string | null> => {
+    if (firebaseUser) return null;
+    if (operatorTokenRef.current) return operatorTokenRef.current;
+    if (operatorTokenPromiseRef.current) {
+      return operatorTokenPromiseRef.current;
+    }
+    const p = (async () => {
+      try {
+        const res = await apiFetch('/api/session/operator', { method: 'POST' });
+        const data = await readApiJson<{
+          operatorToken?: string;
+        }>(res);
+        if (res.ok && data.ok && data.operatorToken) {
+          operatorTokenRef.current = data.operatorToken;
+          setOperatorToken(data.operatorToken);
+          return data.operatorToken;
+        }
+        if (res.status === 403 && data.error) {
+          setAlertMessage(data.error);
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        operatorTokenPromiseRef.current = null;
+      }
+    })();
+    operatorTokenPromiseRef.current = p;
+    return p;
+  }, [firebaseUser]);
+
   const getUserToken = useCallback(async () => {
     if (firebaseUser) return firebaseUser.getIdToken();
-    return operatorTokenRef.current || null;
-  }, [firebaseUser]);
+    if (operatorTokenRef.current) return operatorTokenRef.current;
+    return ensureOperatorToken();
+  }, [firebaseUser, ensureOperatorToken]);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {
@@ -530,23 +567,22 @@ export default function App() {
     if (firebaseUser) {
       const token = await firebaseUser.getIdToken();
       if (token) headers.Authorization = `Bearer ${token}`;
-    } else if (operatorTokenRef.current) {
-      headers['X-CTRL-Operator-Token'] = operatorTokenRef.current;
-      headers.Authorization = `Bearer ${operatorTokenRef.current}`;
+    } else {
+      const opTok = operatorTokenRef.current || (await ensureOperatorToken());
+      if (opTok) {
+        headers['X-CTRL-Operator-Token'] = opTok;
+        headers.Authorization = `Bearer ${opTok}`;
+      }
     }
     return headers;
-  }, [firebaseUser, sessionKey, userName]);
+  }, [firebaseUser, sessionKey, userName, ensureOperatorToken]);
 
   const refreshMembershipStatus = useCallback(async () => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/membership/status', { headers });
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !contentType.includes('application/json')) return;
-      const data = (await res.json()) as Partial<MembershipStatusPayload> & {
-        ok?: boolean;
-      };
-      if (data.ok && data.siteConfig) {
+      const res = await apiFetch('/api/membership/status', { headers });
+      const data = await readApiJson<Partial<MembershipStatusPayload>>(res);
+      if (res.ok && data.ok && data.siteConfig) {
         setMembershipStatus({
           tier: data.tier || 'local',
           status: data.status || 'active',
@@ -574,31 +610,8 @@ export default function App() {
   // Mint an in-memory HMAC operator token for local users (never stored in localStorage)
   useEffect(() => {
     if (!userName || firebaseUser || operatorToken) return;
-    let cancelled = false;
-    fetch('/api/session/operator', { method: 'POST' })
-      .then(async (res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) return;
-        const data = (await res.json()) as {
-          ok?: boolean;
-          operatorToken?: string;
-          error?: string;
-        };
-        if (cancelled) return;
-        if (res.ok && data.ok && data.operatorToken) {
-          operatorTokenRef.current = data.operatorToken;
-          setOperatorToken(data.operatorToken);
-        } else if (res.status === 403 && data.error) {
-          setAlertMessage(data.error);
-        }
-      })
-      .catch(() => {
-        // Retry on next state update or run cleanly in static mode
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userName, firebaseUser, operatorToken]);
+    void ensureOperatorToken();
+  }, [userName, firebaseUser, operatorToken, ensureOperatorToken]);
 
   useEffect(() => {
     if (!userName && !firebaseUser) return;
@@ -1059,7 +1072,7 @@ export default function App() {
                   detail: 'Sign in with Google to run server HTTPS webhook probes.',
                 });
               } else {
-                const res = await fetch('/api/connectors/probe', {
+                const res = await apiFetch('/api/connectors/probe', {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -1067,12 +1080,10 @@ export default function App() {
                   },
                   body: JSON.stringify({ url: step.target, method: 'GET' }),
                 });
-                const data = (await res.json()) as {
-                  ok?: boolean;
+                const data = await readApiJson<{
                   status?: number;
                   latencyMs?: number;
-                  error?: string;
-                };
+                }>(res);
                 results.push({
                   stepLabel: step.label,
                   ok: Boolean(data.ok),
@@ -1523,7 +1534,7 @@ export default function App() {
       qualityReason: string;
     }): Promise<boolean> => {
       try {
-        const res = await fetch('/api/mind/learn-candidate', {
+        const res = await apiFetch('/api/mind/learn-candidate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1531,7 +1542,7 @@ export default function App() {
             authorLabel: userName || firebaseUser?.email || 'Operator',
           }),
         });
-        const data = (await res.json()) as { ok?: boolean };
+        const data = await readApiJson<Record<string, unknown>>(res);
         return Boolean(res.ok && data.ok);
       } catch {
         return false;
@@ -1828,7 +1839,7 @@ export default function App() {
         } else if (operatorTokenRef.current) {
           headers['X-CTRL-Operator-Token'] = operatorTokenRef.current;
         }
-        await fetch('/api/account/sync', {
+        await apiFetch('/api/account/sync', {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -2219,23 +2230,12 @@ export default function App() {
 
   if (!userName && !firebaseUser) {
     return (
-      <>
-        <LoginModal
-          onLogin={handleLogin}
-          onGoogleLogin={handleGoogleLogin}
-          onGoogleRedirectLogin={handleGoogleRedirectLogin}
-          externalGoogleError={googleAuthError}
-        />
-        <AppUpdateModal
-          open={isUpdatePopupOpen}
-          latestVersion={latestVersionLabel}
-          releaseNotes={updateReleaseNotes}
-          apkDownloadUrl={apkDownloadUrl}
-          isApplying={isApplyingUpdate}
-          onUpdate={() => void applyUpdate()}
-          onSkip={skipUpdate}
-        />
-      </>
+      <LoginModal
+        onLogin={handleLogin}
+        onGoogleLogin={handleGoogleLogin}
+        onGoogleRedirectLogin={handleGoogleRedirectLogin}
+        externalGoogleError={googleAuthError}
+      />
     );
   }
 

@@ -29,6 +29,7 @@ import {
   fetchAllUsersFromFirestore,
   type FirestoreUserProfileRecord,
 } from '../firebase';
+import { apiFetch, readApiJson } from '../utils/api';
 
 export interface AccountGovernanceEntry {
   tier: 'local' | 'member';
@@ -183,17 +184,17 @@ export const AdminAccountsPage: React.FC<AdminAccountsPageProps> = ({
       let firestoreList: FirestoreUserProfileRecord[] = [];
 
       if (token) {
-        const res = await fetch('/api/admin/accounts', {
+        const res = await apiFetch('/api/admin/accounts', {
           headers: { Authorization: `Bearer ${token}` },
         });
-        const data = (await res.json()) as {
+        const data = await readApiJson<{
           ok?: boolean;
           error?: string;
           accounts?: AdminAccountRecord[];
-        };
+        }>(res);
         if (res.ok && data.ok && Array.isArray(data.accounts)) {
           serverList = data.accounts;
-        } else if (!res.ok) {
+        } else if (!res.ok || !data.ok) {
           setError(data.error || 'Unable to load account records from server.');
         }
       }
@@ -271,14 +272,15 @@ export const AdminAccountsPage: React.FC<AdminAccountsPageProps> = ({
     if (!token) return;
     setDeletingKey(accountKey);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/admin/accounts/${encodeURIComponent(accountKey)}`,
         {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` },
         }
       );
-      if (res.ok) {
+      const data = await readApiJson<{ ok?: boolean }>(res);
+      if (res.ok && data.ok) {
         setConfirmDeleteKey(null);
         await loadAllAccounts();
       }

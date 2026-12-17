@@ -19,6 +19,7 @@ import {
   Reply,
   RefreshCw,
 } from 'lucide-react';
+import { apiFetch, readApiJson } from '../utils/api';
 import { EMAIL_TEMPLATES } from '../utils/ctrlEngine';
 import {
   generateRandomBase32Secret,
@@ -209,16 +210,15 @@ export const AccountsEmailPage: React.FC<AccountsEmailPageProps> = ({
     setLoadingInbox(true);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch('/api/mail/inbox', { headers });
+      const res = await apiFetch('/api/mail/inbox', { headers });
       if (!res.ok) return;
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         myAddress?: string;
         ctrlAlias?: string;
         inbox?: CtrlMailMessage[];
         sent?: CtrlMailMessage[];
         directory?: CtrlMailDirectoryEntry[];
-      };
+      }>(res);
       if (data.ok) {
         setMyMailAddress(data.myAddress || '');
         setMyCtrlAlias(data.ctrlAlias || '');
@@ -355,7 +355,7 @@ export const AccountsEmailPage: React.FC<AccountsEmailPageProps> = ({
     setSendingMail(true);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch('/api/mail/send', {
+      const res = await apiFetch('/api/mail/send', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -364,11 +364,9 @@ export const AccountsEmailPage: React.FC<AccountsEmailPageProps> = ({
           body,
         }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         deliveredInternally?: boolean;
-      };
+      }>(res);
 
       if (!res.ok || !data.ok) {
         setEmailFeedback(data.error || 'Unable to send message right now.');
@@ -416,7 +414,7 @@ export const AccountsEmailPage: React.FC<AccountsEmailPageProps> = ({
       );
       try {
         const headers = await buildCallerHeaders();
-        await fetch(`/api/mail/${encodeURIComponent(msg.id)}/read`, {
+        await apiFetch(`/api/mail/${encodeURIComponent(msg.id)}/read`, {
           method: 'POST',
           headers,
         });
@@ -431,7 +429,7 @@ export const AccountsEmailPage: React.FC<AccountsEmailPageProps> = ({
     setServerSent((prev) => prev.filter((m) => m.id !== id));
     try {
       const headers = await buildCallerHeaders();
-      await fetch(`/api/mail/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/mail/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers,
       });

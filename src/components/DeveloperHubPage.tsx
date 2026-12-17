@@ -8,6 +8,7 @@ import {
   Server,
   Globe,
 } from 'lucide-react';
+import { apiFetch, readApiJson } from '../utils/api';
 import type { ConnectorKind, SystemConnector } from '../types';
 
 interface SystemCapabilities {
@@ -71,9 +72,9 @@ export const DeveloperHubPage: React.FC<DeveloperHubPageProps> = ({
   const loadCapabilities = useCallback(async () => {
     setCapsLoading(true);
     try {
-      const res = await fetch('/api/system/capabilities');
-      const data = (await res.json()) as { ok?: boolean } & SystemCapabilities;
-      if (data.ok) {
+      const res = await apiFetch('/api/system/capabilities');
+      const data = await readApiJson<SystemCapabilities>(res);
+      if (res.ok && data.ok) {
         setCaps(data);
       }
     } catch {
@@ -157,7 +158,7 @@ export const DeveloperHubPage: React.FC<DeveloperHubPageProps> = ({
           return;
         }
 
-        const res = await fetch('/api/connectors/probe', {
+        const res = await apiFetch('/api/connectors/probe', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -168,13 +169,11 @@ export const DeveloperHubPage: React.FC<DeveloperHubPageProps> = ({
             method: conn.method,
           }),
         });
-        const data = (await res.json()) as {
-          ok?: boolean;
+        const data = await readApiJson<{
           status?: number;
           latencyMs?: number;
           preview?: string;
-          error?: string;
-        };
+        }>(res);
 
         if (!res.ok && data.error) {
           setTestResults((prev) => ({

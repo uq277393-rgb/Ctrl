@@ -53,13 +53,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           <div className="min-w-0">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#00E5FF]">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>New Update Ready • v{latestVersion}</span>
+              <span>Workspace Update Ready • v{latestVersion}</span>
             </div>
             <h2
               id="ctrl-app-update-title"
               className="mt-1 text-lg font-semibold text-white"
             >
-              Update the CTRL App
+              Refresh CTRL Workspace
             </h2>
           </div>
         </div>
@@ -69,9 +69,8 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
         </p>
 
         <div className="rounded-xl border border-white/10 bg-[#050B14]/70 px-3.5 py-2.5 text-[11px] text-slate-400">
-          Website updates sync directly into your installed CTRL app. Update now
-          to load the newest tools and fixes, or click{' '}
-          <strong className="text-slate-200">Skip</strong> to continue as-is.
+          Reloads your cached web workspace to apply the newest build, or click{' '}
+          <strong className="text-slate-200">Skip</strong> to continue with your current session.
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
@@ -85,7 +84,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               className={`h-4 w-4 ${isApplying ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>{isApplying ? 'Updating App...' : 'Update Now'}</span>
+            <span>{isApplying ? 'Refreshing...' : 'Refresh Now'}</span>
           </button>
 
           {apkDownloadUrl && (
@@ -96,7 +95,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 transition-colors"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download APK</span>
+              <span>Release Link</span>
             </a>
           )}
 

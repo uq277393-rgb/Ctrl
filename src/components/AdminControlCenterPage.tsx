@@ -32,6 +32,7 @@ import {
   type AccountGovernanceEntry,
 } from './AdminAccountsPage';
 import { AdminFleetPanel } from './AdminFleetPanel';
+import { apiFetch, readApiJson } from '../utils/api';
 
 interface AdminControlCenterPageProps {
   adminEmail: string;
@@ -139,10 +140,10 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     if (!token) return;
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/overview', {
+      const res = await apiFetch('/api/admin/overview', {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = (await res.json()) as OverviewResponse;
+      const data = await readApiJson<OverviewResponse>(res);
       if (!res.ok || !data.ok) {
         setError(data.error || 'Could not load Admin overview.');
         return;
@@ -176,7 +177,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     try {
       const next = { ...siteConfig, ...partial };
       setSiteConfig(next);
-      const res = await fetch('/api/admin/site-config', {
+      const res = await apiFetch('/api/admin/site-config', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -184,13 +185,18 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
         },
         body: JSON.stringify(next),
       });
-      if (res.ok) {
+      const data = await readApiJson<{ ok?: boolean; error?: string }>(res);
+      if (res.ok && data.ok) {
         setNotice('Website governance settings saved and broadcast.');
         window.setTimeout(() => setNotice(''), 2500);
         onAuditEvent?.('Updated website governance settings', JSON.stringify(partial));
         await onSiteConfigUpdated?.();
         void loadOverview();
+      } else {
+        setError(data.error || 'Could not save website governance settings.');
       }
+    } catch {
+      setError('Unable to reach CTRL server while saving website settings.');
     } finally {
       setSavingConfig(false);
     }
@@ -202,7 +208,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   ) => {
     const token = await getAdminToken();
     if (!token) return;
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/admin/membership-requests/${encodeURIComponent(reqItem.id)}/resolve`,
       {
         method: 'POST',
@@ -213,7 +219,8 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
         body: JSON.stringify({ decision }),
       }
     );
-    if (res.ok) {
+    const data = await readApiJson<{ ok?: boolean; error?: string }>(res);
+    if (res.ok && data.ok) {
       if (decision === 'approved' && reqItem.ownerAccountKey.startsWith('fb_')) {
         const uid = reqItem.ownerAccountKey.slice(3);
         void adminUpdateUserMembershipInFirestore(uid, 'member', 'active').catch(
@@ -225,6 +232,8 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
         `${reqItem.displayName} (${reqItem.ownerAccountKey})`
       );
       await loadOverview();
+    } else if (data.error) {
+      setError(data.error);
     }
   };
 
@@ -232,7 +241,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     e.preventDefault();
     const token = await getAdminToken();
     if (!token) return;
-    const res = await fetch('/api/admin/membership-codes', {
+    const res = await apiFetch('/api/admin/membership-codes', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -245,18 +254,20 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
         expiresInHours: codeHours,
       }),
     });
-    const data = (await res.json()) as { ok?: boolean; code?: string };
+    const data = await readApiJson<{ ok?: boolean; code?: string; error?: string }>(res);
     if (res.ok && data.ok && data.code) {
       setMintedCode(data.code);
       onAuditEvent?.('Generated Pro activation code', `${codeLabel} (${codePlanId})`);
       await loadOverview();
+    } else if (data.error) {
+      setError(data.error);
     }
   };
 
   const handleRevokeCode = async (id: string) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/membership-codes/${encodeURIComponent(id)}`, {
+    await apiFetch(`/api/admin/membership-codes/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -274,7 +285,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   ) => {
     const token = await getAdminToken();
     if (!token) return;
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/admin/accounts/${encodeURIComponent(accountKey)}/membership`,
       {
         method: 'POST',
@@ -291,11 +302,11 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
         }),
       }
     );
-    const data = (await res.json()) as {
+    const data = await readApiJson<{
       ok?: boolean;
       error?: string;
       membership?: { accountKey: string; tier: 'local' | 'member'; status: 'active' | 'suspended'; planId?: string };
-    };
+    }>(res);
     if (!res.ok || !data.ok) {
       setError(data.error || 'Could not update user membership.');
       return;
@@ -346,7 +357,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   const handleToggleDeviceLock = async (dev: PairedDeviceRecord) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/devices/${encodeURIComponent(dev.id)}/lock`, {
+    await apiFetch(`/api/admin/devices/${encodeURIComponent(dev.id)}/lock`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -360,7 +371,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   const handleKillDevice = async (id: string) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/devices/${encodeURIComponent(id)}`, {
+    await apiFetch(`/api/admin/devices/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });

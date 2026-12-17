@@ -14,6 +14,7 @@ import {
   Receipt,
 } from 'lucide-react';
 import type { MembershipPlanId, MembershipStatusPayload } from '../types';
+import { apiFetch, readApiJson } from '../utils/api';
 
 interface MembershipPageProps {
   membership: MembershipStatusPayload;
@@ -148,7 +149,7 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
     setRedeemMsg(null);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/membership/redeem', {
+      const res = await apiFetch('/api/membership/redeem', {
         method: 'POST',
         headers: {
           ...headers,
@@ -156,7 +157,7 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
         },
         body: JSON.stringify({ code: clean }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = await readApiJson<{ ok?: boolean; error?: string }>(res);
       if (!res.ok || !data.ok) {
         setRedeemMsg({
           ok: false,
@@ -171,7 +172,7 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
         await onMembershipRefresh();
       }
     } catch {
-      setRedeemMsg({ ok: false, text: 'Network error validating code.' });
+      setRedeemMsg({ ok: false, text: 'Unable to reach CTRL server. Please try again.' });
     } finally {
       setRedeemBusy(false);
     }
@@ -183,7 +184,7 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
     setRequestMsg(null);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/membership/request', {
+      const res = await apiFetch('/api/membership/request', {
         method: 'POST',
         headers: {
           ...headers,
@@ -198,11 +199,11 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
             `Paid plan request: ${selectedPlan.title} (${selectedPlan.priceLabel})`,
         }),
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         error?: string;
         updatedPending?: boolean;
-      };
+      }>(res);
       if (!res.ok || !data.ok) {
         setRequestMsg({
           ok: false,
@@ -219,7 +220,7 @@ export const MembershipPage: React.FC<MembershipPageProps> = ({
         await onMembershipRefresh();
       }
     } catch {
-      setRequestMsg({ ok: false, text: 'Network error sending request.' });
+      setRequestMsg({ ok: false, text: 'Unable to reach CTRL server. Please try again.' });
     } finally {
       setRequestBusy(false);
     }

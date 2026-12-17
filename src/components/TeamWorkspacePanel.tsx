@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
-import { apiUrl } from '../utils/api';
+import { apiFetch, readApiJson } from '../utils/api';
 import type {
   TeamMembershipSummary,
   TeamRole,
@@ -39,13 +39,11 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
   const loadTeam = useCallback(async () => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/team'), { headers });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const res = await apiFetch('/api/team', { headers });
+      const data = await readApiJson<{
         workspace?: TeamWorkspaceRecord;
         memberOf?: TeamMembershipSummary[];
-      };
+      }>(res);
       if (res.ok && data.ok && data.workspace) {
         setWorkspace(data.workspace);
         setOrgInput(data.workspace.organizationName);
@@ -77,16 +75,14 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/team/organization'), {
+      const res = await apiFetch('/api/team/organization', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ organizationName: cleaned }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         workspace?: TeamWorkspaceRecord;
-      };
+      }>(res);
       if (res.ok && data.ok && data.workspace) {
         setWorkspace(data.workspace);
         setStatusMsg(`Organization saved as "${data.workspace.organizationName}".`);
@@ -113,7 +109,7 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/team/members'), {
+      const res = await apiFetch('/api/team/members', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,11 +118,9 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
           role: inviteRole,
         }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         workspace?: TeamWorkspaceRecord;
-      };
+      }>(res);
       if (res.ok && data.ok && data.workspace) {
         setWorkspace(data.workspace);
         setInviteEmail('');
@@ -148,16 +142,14 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`/api/team/members/${encodeURIComponent(memberId)}/role`, {
+      const res = await apiFetch(`/api/team/members/${encodeURIComponent(memberId)}/role`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: nextRole }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         workspace?: TeamWorkspaceRecord;
-      };
+      }>(res);
       if (res.ok && data.ok && data.workspace) {
         setWorkspace(data.workspace);
         setStatusMsg(`Updated teammate role to ${nextRole.toUpperCase()}.`);
@@ -175,15 +167,13 @@ export const TeamWorkspacePanel: React.FC<TeamWorkspacePanelProps> = ({
     setStatusMsg('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`/api/team/members/${encodeURIComponent(memberId)}`, {
+      const res = await apiFetch(`/api/team/members/${encodeURIComponent(memberId)}`, {
         method: 'DELETE',
         headers,
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         workspace?: TeamWorkspaceRecord;
-      };
+      }>(res);
       if (res.ok && data.ok && data.workspace) {
         setWorkspace(data.workspace);
         setStatusMsg(`Removed ${label} from organization.`);

@@ -26,6 +26,7 @@ import {
   reasonWithCtrlMind,
   type MindWorkspaceContext,
 } from '../utils/ctrlMind';
+import { apiFetch, readApiJson } from '../utils/api';
 
 interface CtrlMindPageProps {
   workspace: MindWorkspaceContext;
@@ -127,12 +128,12 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
 
   const loadPublicSkills = useCallback(async () => {
     try {
-      const res = await fetch('/api/mind/skills');
-      const data = (await res.json()) as {
+      const res = await apiFetch('/api/mind/skills');
+      const data = await readApiJson<{
         ok?: boolean;
         trainedSkills?: MindSkill[];
         disabledBuiltinIds?: string[];
-      };
+      }>(res);
       if (data.ok) {
         setTrainedSkills(data.trainedSkills || []);
         setDisabledIds(data.disabledBuiltinIds || []);
@@ -147,15 +148,15 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
     const token = await getAdminToken();
     if (!token) return;
     try {
-      const res = await fetch('/api/admin/mind/state', {
+      const res = await apiFetch('/api/admin/mind/state', {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         trainedSkills?: MindSkill[];
         disabledBuiltinIds?: string[];
         candidates?: MindCandidateInsight[];
-      };
+      }>(res);
       if (data.ok) {
         setTrainedSkills(data.trainedSkills || []);
         setDisabledIds(data.disabledBuiltinIds || []);
@@ -233,15 +234,15 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
         .slice(0, 60);
       setRecentLearnedKeys((prev) => [key, ...prev].slice(0, 30));
       try {
-        const res = await fetch('/api/mind/learn-candidate', {
+        const res = await apiFetch('/api/mind/learn-candidate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(result.learnedCandidate),
         });
-        const data = (await res.json()) as {
+        const data = await readApiJson<{
           ok?: boolean;
           deduplicated?: boolean;
-        };
+        }>(res);
         if (data.ok && !data.deduplicated) {
           learnedNote = `Learned "${result.learnedCandidate.topic}" and saved into CTRL Mind's adaptive queue.`;
           if (isAdmin) {
@@ -365,7 +366,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/admin/mind/skills', {
+      const res = await apiFetch('/api/admin/mind/skills', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -383,11 +384,11 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
           actionTarget: actionType === 'none' ? undefined : actionTarget.trim(),
         }),
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         skill?: MindSkill;
         error?: string;
-      };
+      }>(res);
       if (!res.ok || !data.ok) {
         setTrainError(data.error || 'Could not save skill.');
       } else {
@@ -405,7 +406,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
         onSkillsChanged?.();
       }
     } catch {
-      setTrainError('Network error saving skill.');
+      setTrainError('Unable to reach CTRL server while saving skill.');
     } finally {
       setTrainBusy(false);
     }
@@ -414,7 +415,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
   const handleDeleteSkill = async (skill: MindSkill) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/mind/skills/${encodeURIComponent(skill.id)}`, {
+    await apiFetch(`/api/admin/mind/skills/${encodeURIComponent(skill.id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -426,7 +427,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
   const handlePromoteCandidate = async (cand: MindCandidateInsight) => {
     const token = await getAdminToken();
     if (!token) return;
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/admin/mind/candidates/${encodeURIComponent(cand.id)}/promote`,
       {
         method: 'POST',
@@ -443,7 +444,8 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
         }),
       }
     );
-    if (res.ok) {
+    const data = await readApiJson<{ ok?: boolean }>(res);
+    if (res.ok && data.ok) {
       setTrainNotice(`Promoted "${cand.topic}" into CTRL Mind skills.`);
       onAuditEvent('Promoted chat insight to CTRL Mind', cand.topic);
       await loadAdminMindState();
@@ -454,7 +456,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
   const handleRejectCandidate = async (cand: MindCandidateInsight) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(
+    await apiFetch(
       `/api/admin/mind/candidates/${encodeURIComponent(cand.id)}/reject`,
       {
         method: 'POST',

@@ -3480,6 +3480,34 @@ export class CtrlStateDO {
   }
 }
 
+function applySecurityHeaders(response: Response, request: Request): Response {
+  if (response.status === 101) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  const url = new URL(request.url);
+  if (url.protocol === 'https:') {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  const contentType = (headers.get('Content-Type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    headers.set(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -3491,24 +3519,30 @@ export default {
         try {
           const targetUrl = `${backend}${url.pathname}${url.search}`;
           const proxied = new Request(targetUrl, request);
-          return await fetch(proxied);
+          const upstreamResp = await fetch(proxied);
+          return applySecurityHeaders(upstreamResp, request);
         } catch {
-          return jsonResponse(
-            { ok: false, error: 'Configured upstream BACKEND_URL could not be reached.' },
-            502,
-            corsHeaders(request, env)
+          return applySecurityHeaders(
+            jsonResponse(
+              { ok: false, error: 'Configured upstream BACKEND_URL could not be reached.' },
+              502,
+              corsHeaders(request, env)
+            ),
+            request
           );
         }
       }
       const id = env.CTRL_STATE.idFromName('ctrl-primary');
       const stub = env.CTRL_STATE.get(id);
-      return stub.fetch(request);
+      const stubResp = await stub.fetch(request);
+      return applySecurityHeaders(stubResp, request);
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetResp = await env.ASSETS.fetch(request);
+      return applySecurityHeaders(assetResp, request);
     }
 
-    return new Response('Not Found', { status: 404 });
+    return applySecurityHeaders(new Response('Not Found', { status: 404 }), request);
   },
 };

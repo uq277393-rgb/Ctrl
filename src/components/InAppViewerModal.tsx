@@ -16,6 +16,7 @@ import {
   type MindWorkspaceContext,
 } from '../utils/ctrlMind';
 import type { InAppViewerTarget, MindSkill } from '../types';
+import { apiFetch, readApiJson } from '../utils/api';
 
 interface InAppViewerModalProps {
   target: InAppViewerTarget | null;
@@ -110,7 +111,7 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
         return;
       }
 
-      const res = await fetch('/api/connectors/probe', {
+      const res = await apiFetch('/api/connectors/probe', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -119,7 +120,7 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
         body: JSON.stringify({ url: safeUrl, method: 'GET' }),
       });
 
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         status?: number;
         latencyMs?: number;
@@ -127,9 +128,9 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
         contentType?: string;
         preview?: string;
         error?: string;
-      };
+      }>(res);
 
-      if (!res.ok && data.error) {
+      if ((!res.ok || !data.ok) && data.error) {
         setProbe({ loading: false, error: data.error });
         return;
       }

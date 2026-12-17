@@ -18,6 +18,7 @@ import {
   Share2,
 } from 'lucide-react';
 import type { DeviceKind } from '../types';
+import { apiFetch, readApiJson } from '../utils/api';
 
 interface AdminFleetPanelProps {
   adminEmail: string;
@@ -93,29 +94,35 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
     setLoadingDevices(true);
     try {
       const [devRes, invRes] = await Promise.all([
-        fetch('/api/admin/devices', {
+        apiFetch('/api/admin/devices', {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        fetch('/api/admin/invites', {
+        apiFetch('/api/admin/invites', {
           headers: { Authorization: `Bearer ${token}` },
         }),
       ]);
 
+      const devData = await readApiJson<{
+        ok?: boolean;
+        error?: string;
+        devices?: EnrolledDeviceRecord[];
+      }>(devRes);
+      const invData = await readApiJson<{
+        ok?: boolean;
+        error?: string;
+        invites?: InviteSummary[];
+      }>(invRes);
+
       if (!devRes.ok || !invRes.ok) {
-        setPanelError('Unable to verify Admin session with server.');
+        setPanelError(
+          devData.error ||
+            invData.error ||
+            'Unable to verify Admin session with server.'
+        );
         return;
       }
 
       setPanelError('');
-      const devData = (await devRes.json()) as {
-        ok?: boolean;
-        devices?: EnrolledDeviceRecord[];
-      };
-      const invData = (await invRes.json()) as {
-        ok?: boolean;
-        invites?: InviteSummary[];
-      };
-
       if (devData.ok && Array.isArray(devData.devices)) {
         setEnrolledDevices(devData.devices);
       }
@@ -141,7 +148,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
     if (!token) return;
     setCreatingInvite(true);
     try {
-      const res = await fetch('/api/admin/invites', {
+      const res = await apiFetch('/api/admin/invites', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -153,11 +160,11 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
           singleUse,
         }),
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         enrollPath?: string;
         error?: string;
-      };
+      }>(res);
       if (res.ok && data.ok && data.enrollPath) {
         const fullUrl = `${window.location.origin}${data.enrollPath}`;
         setLatestLink(fullUrl);
@@ -168,6 +175,8 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
       } else {
         setPanelError(data.error || 'Could not generate invite link.');
       }
+    } catch {
+      setPanelError('Unable to reach CTRL server.');
     } finally {
       setCreatingInvite(false);
     }
@@ -204,7 +213,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
   const handleRevokeInvite = async (id: string) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/invites/${encodeURIComponent(id)}`, {
+    await apiFetch(`/api/admin/invites/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -219,7 +228,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
     const token = await getAdminToken();
     if (!token) return;
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/admin/devices/${encodeURIComponent(deviceId)}/command`,
         {
           method: 'POST',
@@ -234,7 +243,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
           }),
         }
       );
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = await readApiJson<{ ok?: boolean; error?: string }>(res);
       if (!res.ok || !data.ok) {
         setCmdFeedback((p) => ({
           ...p,
@@ -252,7 +261,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
     } catch {
       setCmdFeedback((p) => ({
         ...p,
-        [deviceId]: 'Network error sending command.',
+        [deviceId]: 'Unable to reach CTRL server.',
       }));
     }
   };
@@ -260,7 +269,7 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
   const handleRemoveDevice = async (deviceId: string, name: string) => {
     const token = await getAdminToken();
     if (!token) return;
-    await fetch(`/api/admin/devices/${encodeURIComponent(deviceId)}`, {
+    await apiFetch(`/api/admin/devices/${encodeURIComponent(deviceId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });

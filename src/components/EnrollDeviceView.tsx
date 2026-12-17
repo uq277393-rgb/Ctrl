@@ -24,7 +24,7 @@ import {
   Terminal,
   Sun,
 } from 'lucide-react';
-import { getWebSocketUrl } from '../utils/api';
+import { apiFetch, getWebSocketUrl, readApiJson } from '../utils/api';
 import type {
   DeviceKind,
   MobileAppCategory,
@@ -336,13 +336,13 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/pair/${encodeURIComponent(token)}`)
+    apiFetch(`/api/pair/${encodeURIComponent(token)}`)
       .then(async (res) => {
-        const data = (await res.json()) as {
+        const data = await readApiJson<{
           ok?: boolean;
           error?: string;
           invite?: InviteDetails;
-        };
+        }>(res);
         if (!active) return;
         if (!res.ok || !data.ok || !data.invite) {
           setInviteError(
@@ -396,7 +396,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   const syncAppsToServer = useCallback(
     async (nextApps: MobileAppEntry[], activeToken: string) => {
       try {
-        const res = await fetch('/api/device/apps', {
+        const res = await apiFetch('/api/device/apps', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -404,7 +404,8 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           },
           body: JSON.stringify({ apps: nextApps }),
         });
-        if (res.ok) {
+        const data = await readApiJson<{ ok?: boolean }>(res);
+        if (res.ok && data.ok) {
           setAppsSyncMsg(`Synced ${nextApps.length} apps to your dashboard.`);
           window.setTimeout(() => setAppsSyncMsg(''), 2500);
         }
@@ -437,7 +438,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
     try {
       const telemetry = await readLiveTelemetry();
-      const res = await fetch('/api/pair/complete', {
+      const res = await apiFetch('/api/pair/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -452,12 +453,12 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           ...telemetry,
         }),
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         ok?: boolean;
         error?: string;
         deviceToken?: string;
         deviceName?: string;
-      };
+      }>(res);
 
       if (!res.ok || !data.ok || !data.deviceToken) {
         setSubmitError(data.error || 'Could not pair this device.');
@@ -469,7 +470,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
       setConnectedName(data.deviceName || deviceName.trim());
       setLastHeartbeat(new Date().toLocaleTimeString());
     } catch {
-      setSubmitError('Network error while connecting to CTRL.');
+      setSubmitError('Unable to reach CTRL server while pairing.');
     } finally {
       setSubmitting(false);
     }
@@ -549,7 +550,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
               try {
-                await fetch('/api/device/location', {
+                await apiFetch('/api/device/location', {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -581,7 +582,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
       }
 
       try {
-        await fetch(`/api/device/commands/${encodeURIComponent(cmd.id)}/ack`, {
+        await apiFetch(`/api/device/commands/${encodeURIComponent(cmd.id)}/ack`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${activeToken}` },
         });
@@ -663,7 +664,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     const tickTelemetry = async () => {
       try {
         const telemetry = await readLiveTelemetry();
-        const res = await fetch('/api/device/heartbeat', {
+        const res = await apiFetch('/api/device/heartbeat', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -686,11 +687,11 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           return;
         }
 
-        const data = (await res.json()) as {
+        const data = await readApiJson<{
           ok?: boolean;
           locked?: boolean;
           commands?: IncomingCommand[];
-        };
+        }>(res);
         if (!cancelled && data.ok) {
           setLastHeartbeat(new Date().toLocaleTimeString());
           if (typeof data.locked === 'boolean') setIsLocked(data.locked);
@@ -721,7 +722,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     const next = !strictConfirm;
     setStrictConfirm(next);
     try {
-      await fetch('/api/device/security', {
+      await apiFetch('/api/device/security', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -799,7 +800,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     if (!deviceToken) return;
     stopSiren();
     try {
-      await fetch('/api/device/disconnect', {
+      await apiFetch('/api/device/disconnect', {
         method: 'POST',
         headers: { Authorization: `Bearer ${deviceToken}` },
       });

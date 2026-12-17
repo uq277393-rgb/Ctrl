@@ -27,7 +27,7 @@ import {
   Terminal,
   Download,
 } from 'lucide-react';
-import { apiUrl } from '../utils/api';
+import { apiFetch, readApiJson } from '../utils/api';
 import type {
   DeviceSecurityEvent,
   MembershipTier,
@@ -145,13 +145,11 @@ start();
   const loadMyDevices = useCallback(async () => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/my-devices'), { headers });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const res = await apiFetch('/api/my-devices', { headers });
+      const data = await readApiJson<{
         devices?: PairedDeviceRecord[];
         securityEvents?: DeviceSecurityEvent[];
-      };
+      }>(res);
       if (res.ok && data.ok) {
         setDevices(data.devices || []);
         setSecurityEvents(data.securityEvents || []);
@@ -160,7 +158,7 @@ start();
         setError(data.error || 'Could not load your paired devices.');
       }
     } catch {
-      setError('Unable to reach CTRL server.');
+      setError('Unable to reach CTRL server. Check your internet connection or Worker deployment.');
     } finally {
       setLoading(false);
     }
@@ -183,7 +181,7 @@ start();
     setError('');
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/my-devices/pair'), {
+      const res = await apiFetch('/api/my-devices/pair', {
         method: 'POST',
         headers: {
           ...headers,
@@ -194,12 +192,10 @@ start();
           expiresInMinutes: pairMinutes,
         }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         pairPath?: string;
         pairingPin?: string;
-      };
+      }>(res);
       if (!res.ok || !data.ok || !data.pairPath || !data.pairingPin) {
         setError(data.error || 'Could not generate pairing link.');
         return;
@@ -232,7 +228,7 @@ start();
   ) => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/my-devices/${encodeURIComponent(deviceId)}/command`,
         {
           method: 'POST',
@@ -243,7 +239,7 @@ start();
           body: JSON.stringify({ type, title, payload }),
         }
       );
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = await readApiJson<Record<string, unknown>>(res);
       if (!res.ok || !data.ok) {
         setCmdFeedback((p) => ({
           ...p,
@@ -271,7 +267,7 @@ start();
   const handleToggleLock = async (device: PairedDeviceRecord) => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/my-devices/${encodeURIComponent(device.id)}/lock`,
         {
           method: 'POST',
@@ -282,7 +278,8 @@ start();
           body: JSON.stringify({ locked: !device.locked }),
         }
       );
-      if (res.ok) {
+      const data = await readApiJson<Record<string, unknown>>(res);
+      if (res.ok && data.ok) {
         onAuditEvent?.(
           device.locked ? 'Unlocked device' : 'Locked device',
           device.deviceName
@@ -297,14 +294,15 @@ start();
   const handleRevokeDevice = async (device: PairedDeviceRecord) => {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/my-devices/${encodeURIComponent(device.id)}`,
         {
           method: 'DELETE',
           headers,
         }
       );
-      if (res.ok) {
+      const data = await readApiJson<Record<string, unknown>>(res);
+      if (res.ok && data.ok) {
         onAuditEvent?.('Revoked paired mobile robot', device.deviceName);
         void loadMyDevices();
       }

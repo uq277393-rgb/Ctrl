@@ -16,6 +16,7 @@ import {
   KeyRound,
   Zap,
 } from 'lucide-react';
+import { apiFetch, readApiJson } from '../utils/api';
 import type {
   AutomationWorkflow,
   WorkflowStep,
@@ -151,23 +152,21 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     try {
       const headers = await buildCallerHeaders();
       const [schedRes, hookRes] = await Promise.all([
-        fetch('/api/automation/schedules', { headers }),
-        fetch('/api/automation/hooks', { headers }),
+        apiFetch('/api/automation/schedules', { headers }),
+        apiFetch('/api/automation/hooks', { headers }),
       ]);
       if (schedRes.ok) {
-        const data = (await schedRes.json()) as {
-          ok?: boolean;
+        const data = await readApiJson<{
           schedules?: ServerBackgroundSchedule[];
-        };
+        }>(schedRes);
         if (data.ok && Array.isArray(data.schedules)) {
           setBgSchedules(data.schedules);
         }
       }
       if (hookRes.ok) {
-        const hookData = (await hookRes.json()) as {
-          ok?: boolean;
+        const hookData = await readApiJson<{
           hooks?: WebhookTriggerItem[];
-        };
+        }>(hookRes);
         if (hookData.ok && Array.isArray(hookData.hooks)) {
           setHooks(hookData.hooks);
         }
@@ -256,7 +255,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setBgError('');
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch('/api/automation/schedules', {
+      const res = await apiFetch('/api/automation/schedules', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -266,11 +265,9 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           intervalMinutes: bgInterval,
         }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         schedule?: ServerBackgroundSchedule;
-      };
+      }>(res);
       if (!res.ok || !data.ok || !data.schedule) {
         setBgError(data.error || 'Unable to save background schedule.');
         return;
@@ -289,14 +286,13 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setBgBusyId(id);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/automation/schedules/${encodeURIComponent(id)}/toggle`,
         { method: 'POST', headers }
       );
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         schedule?: ServerBackgroundSchedule;
-      };
+      }>(res);
       if (res.ok && data.ok && data.schedule) {
         setBgSchedules((prev) =>
           prev.map((s) => (s.id === id ? data.schedule! : s))
@@ -311,14 +307,13 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setBgBusyId(id);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/automation/schedules/${encodeURIComponent(id)}/run`,
         { method: 'POST', headers }
       );
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         schedule?: ServerBackgroundSchedule;
-      };
+      }>(res);
       if (res.ok && data.ok && data.schedule) {
         setBgSchedules((prev) =>
           prev.map((s) => (s.id === id ? data.schedule! : s))
@@ -333,7 +328,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setBgSchedules((prev) => prev.filter((s) => s.id !== id));
     try {
       const headers = await buildCallerHeaders();
-      await fetch(`/api/automation/schedules/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/automation/schedules/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers,
       });
@@ -352,7 +347,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setHookError('');
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch('/api/automation/hooks', {
+      const res = await apiFetch('/api/automation/hooks', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -360,12 +355,10 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           actionType: hookAction,
         }),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
+      const data = await readApiJson<{
         hook?: WebhookTriggerItem;
         secret?: string;
-      };
+      }>(res);
       if (!res.ok || !data.ok || !data.hook) {
         setHookError(data.error || 'Unable to create webhook endpoint.');
         return;
@@ -389,7 +382,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setHookBusyId(id);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/automation/hooks/${encodeURIComponent(id)}/test`,
         {
           method: 'POST',
@@ -397,10 +390,9 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           body: JSON.stringify({}),
         }
       );
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         hook?: WebhookTriggerItem;
-      };
+      }>(res);
       if (res.ok && data.ok && data.hook) {
         setHooks((prev) => prev.map((h) => (h.id === id ? data.hook! : h)));
       }
@@ -413,15 +405,14 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setHookBusyId(hook.id);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/automation/hooks/${encodeURIComponent(hook.id)}/rotate`,
         { method: 'POST', headers }
       );
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         hook?: WebhookTriggerItem;
         secret?: string;
-      };
+      }>(res);
       if (res.ok && data.ok && data.hook) {
         setHooks((prev) => prev.map((h) => (h.id === hook.id ? data.hook! : h)));
         if (data.secret) {
@@ -441,14 +432,13 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setHookBusyId(id);
     try {
       const headers = await buildCallerHeaders();
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/automation/hooks/${encodeURIComponent(id)}/toggle`,
         { method: 'POST', headers }
       );
-      const data = (await res.json()) as {
-        ok?: boolean;
+      const data = await readApiJson<{
         hook?: WebhookTriggerItem;
-      };
+      }>(res);
       if (res.ok && data.ok && data.hook) {
         setHooks((prev) => prev.map((h) => (h.id === id ? data.hook! : h)));
       }
@@ -464,7 +454,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     }
     try {
       const headers = await buildCallerHeaders();
-      await fetch(`/api/automation/hooks/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/automation/hooks/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers,
       });

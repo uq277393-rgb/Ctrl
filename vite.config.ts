@@ -33,7 +33,7 @@ export default defineConfig(() => {
           name: 'CTRL Universal System',
           short_name: 'CTRL',
           description:
-            'Universal technology intelligence, device control, IoT, SSH gateway, and automation hub.',
+            'Developer workspace, operations console, IoT telemetry, and automation hub.',
           theme_color: '#050B14',
           background_color: '#050B14',
           display: 'standalone',
