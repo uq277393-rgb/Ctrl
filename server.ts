@@ -1154,7 +1154,17 @@ async function startServer() {
 
   // --- HTTP SERVER & REAL-TIME WEBSOCKET REGISTRIES ---
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+  httpServer.on('upgrade', (request, socket, head) => {
+    const pathname = (request.url || '').split('?')[0];
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else if (IS_PROD) {
+      socket.destroy();
+    }
+  });
 
   const deviceSockets = new Map<string, Set<WebSocket>>();
   const workspaceSockets = new Map<string, Set<WebSocket>>();
@@ -4522,9 +4532,35 @@ async function startServer() {
   // --- VITE MIDDLEWARE (DEV) OR STATIC ASSETS (PROD) ---
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ws: hmrDisabled ? false : { server: httpServer },
+      },
       appType: 'spa',
+    });
+    app.get('/@vite/client', async (_req: Request, res: Response, next: NextFunction) => {
+      if (vite.config.server.hmr !== false) {
+        next();
+        return;
+      }
+      try {
+        const transformed = await vite.transformRequest('/@vite/client');
+        if (!transformed) {
+          next();
+          return;
+        }
+        const safeClient = transformed.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* CTRL preview: HMR WebSocket skipped while DISABLE_HMR=true */'
+        );
+        res.setHeader('Cache-Control', 'no-cache');
+        res.type('application/javascript').send(safeClient);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
