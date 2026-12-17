@@ -18,7 +18,7 @@ import {
   Share2,
 } from 'lucide-react';
 import type { DeviceKind } from '../types';
-import { apiFetch, readApiJson } from '../utils/api';
+import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
 
 interface AdminFleetPanelProps {
   adminEmail: string;
@@ -166,7 +166,8 @@ export const AdminFleetPanel: React.FC<AdminFleetPanelProps> = ({
         error?: string;
       }>(res);
       if (res.ok && data.ok && data.enrollPath) {
-        const fullUrl = `${window.location.origin}${data.enrollPath}`;
+        const baseOrigin = getApiBaseUrl() || window.location.origin;
+        const fullUrl = `${baseOrigin}${data.enrollPath}`;
         setLatestLink(fullUrl);
         setInviteLabel('');
         setPanelError('');

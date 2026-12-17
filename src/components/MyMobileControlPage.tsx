@@ -27,7 +27,7 @@ import {
   Terminal,
   Download,
 } from 'lucide-react';
-import { apiFetch, readApiJson } from '../utils/api';
+import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
 import type {
   DeviceSecurityEvent,
   MembershipTier,
@@ -200,11 +200,12 @@ start();
         setError(data.error || 'Could not generate pairing link.');
         return;
       }
-      const fullUrl = `${window.location.origin}${data.pairPath}`;
+      const baseOrigin = getApiBaseUrl() || window.location.origin;
+      const fullUrl = `${baseOrigin}${data.pairPath}`;
       setLatestPair({ url: fullUrl, pin: data.pairingPin });
       onAuditEvent?.('Generated personal mobile pairing PIN & link', pairLabel);
     } catch {
-      setError('Network error creating pairing link.');
+      setError('Unable to reach CTRL server. Check your internet connection or Worker deployment.');
     } finally {
       setCreatingPair(false);
     }

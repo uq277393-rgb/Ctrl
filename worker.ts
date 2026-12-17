@@ -843,8 +843,12 @@ function corsHeaders(request: Request, env: Env): Record<string, string> {
   if (
     origin &&
     (origin === 'https://ctrl.uq277393.workers.dev' ||
-      origin === 'http://localhost:3000' ||
-      origin === 'http://127.0.0.1:3000' ||
+      origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+      origin.startsWith('capacitor://') ||
+      origin.startsWith('ionic://') ||
+      origin.startsWith('app://') ||
       (appOrigin && origin === appOrigin) ||
       origin.endsWith('.workers.dev') ||
       origin.endsWith('.run.app'))

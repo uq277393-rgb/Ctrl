@@ -4552,10 +4552,19 @@ async function startServer() {
           next();
           return;
         }
-        const safeClient = transformed.code.replace(
-          'transport.connect(createHMRHandler(handleMessage));',
-          '/* CTRL preview: HMR WebSocket skipped while DISABLE_HMR=true */'
-        );
+        const safeClient = transformed.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* CTRL preview: HMR WebSocket skipped while DISABLE_HMR=true */'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("invoke was called before connect");',
+            'else return;'
+          );
         res.setHeader('Cache-Control', 'no-cache');
         res.type('application/javascript').send(safeClient);
       } catch (err) {
