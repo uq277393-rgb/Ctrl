@@ -1,6 +1,6 @@
-name = "ctrl-uq277393"
+name = "ctrl"
 main = "worker.ts"
-compatibility_date = "2025-01-01"
+compatibility_date = "2025-05-01"
 
 [assets]
 directory = "./dist"
