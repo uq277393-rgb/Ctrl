@@ -47,8 +47,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
   const [copiedHost, setCopiedHost] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [permissionChecked, setPermissionChecked] = useState(false);
+  const [agreementChecked, setAgreementChecked] = useState(false);
+  const [consentError, setConsentError] = useState('');
   const [publicView, setPublicView] = useState<PublicPageView>(detectInitialPublicView);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const ensureConsentsAccepted = (): boolean => {
+    if (!permissionChecked || !agreementChecked) {
+      setConsentError(
+        'Please tick both the User Permission and User Agreement checkboxes before continuing.'
+      );
+      return false;
+    }
+    setConsentError('');
+    return true;
+  };
 
   const navigatePublicView = (next: PublicPageView) => {
     setPublicView(next);
@@ -121,6 +135,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!ensureConsentsAccepted()) return;
     const trimmed = nameInput.trim();
     if (!trimmed) {
       setFormError('Please enter your display name to continue.');
@@ -134,6 +149,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   const handleGoogle = async () => {
+    if (!ensureConsentsAccepted()) return;
     setFormError('');
     setGoogleError('');
     setUnauthorizedHost(null);
@@ -153,6 +169,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   const handleGoogleRedirect = async () => {
+    if (!ensureConsentsAccepted()) return;
     setFormError('');
     setGoogleError('');
     setUnauthorizedHost(null);
@@ -368,12 +385,69 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </p>
               </div>
 
+              <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#07101F]/80 p-3.5">
+                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={permissionChecked}
+                    onChange={(e) => {
+                      setPermissionChecked(e.target.checked);
+                      if (consentError) setConsentError('');
+                    }}
+                    className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+                  />
+                  <span>
+                    <strong className="text-white">User Permission (Required):</strong>{' '}
+                    I confirm I will only connect devices, servers, and services
+                    that I personally own or have explicit authorization to manage.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={agreementChecked}
+                    onChange={(e) => {
+                      setAgreementChecked(e.target.checked);
+                      if (consentError) setConsentError('');
+                    }}
+                    className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+                  />
+                  <span>
+                    <strong className="text-white">User Agreement (Required):</strong>{' '}
+                    I have read and agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={() => navigatePublicView('terms')}
+                      className="text-[#00E5FF] hover:underline cursor-pointer"
+                    >
+                      Terms of Service
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={() => navigatePublicView('privacy')}
+                      className="text-[#00E5FF] hover:underline cursor-pointer"
+                    >
+                      Privacy Policy
+                    </button>
+                    .
+                  </span>
+                </label>
+
+                {consentError && (
+                  <p className="text-[11px] text-rose-300 pt-0.5" role="alert">
+                    {consentError}
+                  </p>
+                )}
+              </div>
+
               <div className="space-y-2.5">
                 <button
                   type="button"
                   onClick={handleGoogle}
-                  disabled={googleBusy}
-                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  disabled={googleBusy || !permissionChecked || !agreementChecked}
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
                 >
                   <ShieldCheck className="h-4 w-4 text-[#050B14]" aria-hidden="true" />
                   <span>{googleBusy ? 'Signing in...' : 'Sign in with Google'}</span>
@@ -382,8 +456,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleGoogleRedirect()}
-                  disabled={googleBusy}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-4 py-2.5 text-xs font-medium text-slate-300 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-60 transition-colors cursor-pointer"
+                  disabled={googleBusy || !permissionChecked || !agreementChecked}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-4 py-2.5 text-xs font-medium text-slate-300 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Mobile Browser? Use Google Redirect Sign-In</span>
@@ -488,7 +562,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] cursor-pointer whitespace-nowrap"
+                  disabled={!permissionChecked || !agreementChecked}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] cursor-pointer whitespace-nowrap"
                 >
                   <span>Open Local Workspace</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />

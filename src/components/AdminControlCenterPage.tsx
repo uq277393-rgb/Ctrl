@@ -392,7 +392,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-400">
             Master governance over website access modes, Pro Memberships,
-            accounts, paired mobile robots, and anti-hijack security logs.
+            accounts, paired owner devices, and security audit logs.
           </p>
         </div>
 

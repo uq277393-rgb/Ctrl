@@ -107,59 +107,72 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
-export async function syncUserProfileToFirestore(user: User): Promise<void> {
-  if (!user.uid || !user.email || !user.emailVerified) return;
+const syncInFlightByUid = new Map<string, Promise<void>>();
 
-  const docPath = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
-  const displayName = (
-    user.displayName ||
-    user.email.split('@')[0] ||
-    'Operator'
-  )
-    .trim()
-    .slice(0, 80);
-  const providerId = (user.providerData?.[0]?.providerId || 'google.com').slice(
-    0,
-    40
-  );
-  const accountCreatedAt = (
-    user.metadata?.creationTime || new Date().toISOString()
-  ).slice(0, 64);
-
-  let existsSnap = false;
-  try {
-    const snap = await getDoc(ref);
-    existsSnap = snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, docPath);
+export function syncUserProfileToFirestore(user: User): Promise<void> {
+  if (!user.uid || !user.email || !user.emailVerified) {
+    return Promise.resolve();
   }
+  const existing = syncInFlightByUid.get(user.uid);
+  if (existing) return existing;
 
-  try {
-    if (!existsSnap) {
-      await setDoc(ref, {
-        uid: user.uid,
-        displayName,
-        email: user.email,
-        providerId,
-        accountCreatedAt,
-        tier: 'local',
-        accountStatus: 'active',
-        createdAt: serverTimestamp(),
-        lastLoginAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        displayName,
-        email: user.email,
-        providerId,
-        accountCreatedAt,
-        lastLoginAt: serverTimestamp(),
-      });
+  const task = (async () => {
+    const docPath = `users/${user.uid}`;
+    const ref = doc(db, 'users', user.uid);
+    const displayName = (
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'Operator'
+    )
+      .trim()
+      .slice(0, 80);
+    const providerId = (user.providerData?.[0]?.providerId || 'google.com').slice(
+      0,
+      40
+    );
+    const accountCreatedAt = (
+      user.metadata?.creationTime || new Date().toISOString()
+    ).slice(0, 64);
+
+    let existsSnap = false;
+    try {
+      const snap = await getDoc(ref);
+      existsSnap = snap.exists();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, docPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
-  }
+
+    try {
+      if (!existsSnap) {
+        await setDoc(ref, {
+          uid: user.uid,
+          displayName,
+          email: user.email,
+          providerId,
+          accountCreatedAt,
+          tier: 'local',
+          accountStatus: 'active',
+          createdAt: serverTimestamp(),
+          lastLoginAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          displayName,
+          email: user.email,
+          providerId,
+          accountCreatedAt,
+          lastLoginAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, docPath);
+    }
+  })().finally(() => {
+    syncInFlightByUid.delete(user.uid);
+  });
+
+  syncInFlightByUid.set(user.uid, task);
+  return task;
 }
 
 export interface FirestoreUserProfileRecord {
@@ -297,54 +310,82 @@ export async function loadWorkspaceFromFirestore(
   }
 }
 
-export async function saveWorkspaceToFirestore(
+function sanitizeObjectList(items: unknown[], maxItems: number): Record<string, unknown>[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+    )
+    .slice(0, maxItems)
+    .map((item) => stripUndefinedDeep(item));
+}
+
+const workspaceSaveChainByUid = new Map<string, Promise<void>>();
+
+export function saveWorkspaceToFirestore(
   user: User,
   payload: CloudWorkspacePayload
 ): Promise<void> {
-  if (!user.uid || !user.emailVerified) return;
-  const docPath = `users/${user.uid}/workspace/state`;
-  const ref = doc(db, 'users', user.uid, 'workspace', 'state');
+  if (!user.uid || !user.emailVerified) return Promise.resolve();
 
-  const bounded = stripUndefinedDeep({
-    tasks: payload.tasks.slice(0, 120),
-    notes: payload.notes.slice(0, 120),
-    projects: payload.projects.slice(0, 60),
-    accounts: payload.accounts.slice(0, 80),
-    emails: payload.emails.slice(0, 80),
-    vaultItems: payload.vaultItems.slice(0, 100),
-    devices: payload.devices.slice(0, 40),
-    workflows: payload.workflows.slice(0, 50),
-    connectors: payload.connectors.slice(0, 50),
-    completedModuleIds: payload.completedModuleIds
-      .filter((x): x is string => typeof x === 'string')
-      .slice(0, 30),
-  });
+  const previous = workspaceSaveChainByUid.get(user.uid) || Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(async () => {
+      const docPath = `users/${user.uid}/workspace/state`;
+      const ref = doc(db, 'users', user.uid, 'workspace', 'state');
 
-  let existsSnap = false;
-  try {
-    const snap = await getDoc(ref);
-    existsSnap = snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, docPath);
-  }
+      const bounded = {
+        tasks: sanitizeObjectList(payload.tasks, 120),
+        notes: sanitizeObjectList(payload.notes, 120),
+        projects: sanitizeObjectList(payload.projects, 60),
+        accounts: sanitizeObjectList(payload.accounts, 80),
+        emails: sanitizeObjectList(payload.emails, 80),
+        vaultItems: sanitizeObjectList(payload.vaultItems, 100),
+        devices: sanitizeObjectList(payload.devices, 40),
+        workflows: sanitizeObjectList(payload.workflows, 50),
+        connectors: sanitizeObjectList(payload.connectors, 50),
+        completedModuleIds: Array.isArray(payload.completedModuleIds)
+          ? payload.completedModuleIds
+              .filter((x): x is string => typeof x === 'string')
+              .slice(0, 30)
+          : [],
+      };
 
-  try {
-    if (!existsSnap) {
-      await syncUserProfileToFirestore(user);
-      await setDoc(ref, {
-        uid: user.uid,
-        ...bounded,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        ...bounded,
-        updatedAt: serverTimestamp(),
-      });
+      let existsSnap = false;
+      try {
+        const snap = await getDoc(ref);
+        existsSnap = snap.exists();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, docPath);
+      }
+
+      try {
+        if (!existsSnap) {
+          await syncUserProfileToFirestore(user);
+          await setDoc(ref, {
+            uid: user.uid,
+            ...bounded,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(ref, {
+            ...bounded,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, docPath);
+      }
+    });
+
+  workspaceSaveChainByUid.set(user.uid, next);
+  return next.finally(() => {
+    if (workspaceSaveChainByUid.get(user.uid) === next) {
+      workspaceSaveChainByUid.delete(user.uid);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
-  }
+  });
 }
 

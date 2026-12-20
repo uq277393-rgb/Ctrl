@@ -127,7 +127,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({
         steps: [
           'Open Mobile & Systems -> My Mobile Robot and click "Generate Pairing Link & PIN".',
           'Open the generated private pairing link on your mobile phone and enter the 6-digit PIN shown on screen.',
-          'On the phone robot screen, manage your Synced Mobile Apps (preset apps + custom app URIs or Termux `pm list packages` bridge on Android).',
+          'On the companion screen, manage your Synced Mobile Apps (preset shortcuts plus custom app URIs chosen by you).',
           'From the website dashboard, click any synced app to launch it on your phone, send alerts/clipboard text, trigger Vibrate/Siren/Flash, or tap Control Lock to freeze remote execution anytime.',
         ],
         icon: <Smartphone className="h-5 w-5 text-[#00E5FF]" aria-hidden="true" />,

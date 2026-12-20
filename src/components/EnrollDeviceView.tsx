@@ -21,8 +21,9 @@ import {
   AppWindow,
   Plus,
   Trash2,
-  Terminal,
   Sun,
+  MessageSquare,
+  Send,
 } from 'lucide-react';
 import { apiFetch, getWebSocketUrl, readApiJson } from '../utils/api';
 import type {
@@ -179,47 +180,6 @@ function guessDeviceName(kind: DeviceKind): string {
   return `${kind} Device`;
 }
 
-const ANDROID_TERMUX_SCRIPT = `// Optional Android Native Companion (Termux) — lists OS apps & opens packages natively
-// Run inside Termux: pkg install nodejs && node ctrl-mobile-robot.mjs
-import http from 'node:http';
-import { execFile } from 'node:child_process';
-
-const PORT = 8799;
-http.createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-
-  if (req.method === 'GET' && req.url === '/apps') {
-    execFile('pm', ['list', 'packages', '-3'], (err, stdout) => {
-      const pkgs = err ? [] : stdout.split('\\n').map(l => l.replace('package:', '').trim()).filter(Boolean);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, packages: pkgs }));
-    });
-    return;
-  }
-
-  if (req.method === 'POST' && req.url === '/launch') {
-    let body = '';
-    req.on('data', c => (body += c));
-    req.on('end', () => {
-      try {
-        const { pkg } = JSON.parse(body || '{}');
-        if (!/^[a-zA-Z0-9._]+$/.test(pkg || '')) {
-          res.writeHead(400); return res.end(JSON.stringify({ ok: false }));
-        }
-        execFile('monkey', ['-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, launched: pkg }));
-      } catch {
-        res.writeHead(400); res.end();
-      }
-    });
-    return;
-  }
-  res.writeHead(404); res.end();
-}).listen(PORT, '127.0.0.1');`;
-
 export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   token,
   onExitEnroll,
@@ -235,7 +195,8 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   const [ownerName, setOwnerName] = useState('');
   const [kind, setKind] = useState<DeviceKind>(defaultKind);
   const [pairingPin, setPairingPin] = useState('');
-  const [consentChecked, setConsentChecked] = useState(false);
+  const [permissionChecked, setPermissionChecked] = useState(false);
+  const [agreementChecked, setAgreementChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -258,8 +219,15 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   const [newAppUri, setNewAppUri] = useState('');
   const [newAppCat, setNewAppCat] = useState<MobileAppCategory>('Utility');
   const [appsSyncMsg, setAppsSyncMsg] = useState('');
-  const [showTermuxHelp, setShowTermuxHelp] = useState(false);
-  const [copiedTermux, setCopiedTermux] = useState(false);
+
+  // Sync chat message from paired phone to CTRL dashboard
+  const [syncApp, setSyncApp] = useState<'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'custom'>('whatsapp');
+  const [syncSender, setSyncSender] = useState('');
+  const [syncContact, setSyncContact] = useState('');
+  const [syncText, setSyncText] = useState('');
+  const [syncMsgConsent, setSyncMsgConsent] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncChatStatus, setSyncChatStatus] = useState('');
 
   // Active siren / flash / wake lock / pending confirmation UI
   const [sirenActive, setSirenActive] = useState(false);
@@ -426,9 +394,9 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
       setSubmitError('Enter the 6-digit Pairing PIN shown on your dashboard.');
       return;
     }
-    if (!consentChecked) {
+    if (!permissionChecked || !agreementChecked) {
       setSubmitError(
-        'Please confirm consent to pair this mobile robot with your account.'
+        'Please tick both the User Device Permission and User Agreement checkboxes to pair this device.'
       );
       return;
     }
@@ -445,6 +413,8 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           token,
           pin: pairingPin.trim(),
           consent: true,
+          permissionConsent: true,
+          userAgreementAccepted: true,
           deviceName: deviceName.trim(),
           ownerName: ownerName.trim() || inviteInfo?.ownerName || 'Device Owner',
           kind,
@@ -796,6 +766,46 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     }
   };
 
+  const handleSyncChatMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deviceToken || !syncText.trim()) return;
+    if (!syncMsgConsent) {
+      setSyncChatStatus('Please tick the User Permission checkbox before syncing a message.');
+      return;
+    }
+    setSyncBusy(true);
+    setSyncChatStatus('');
+    try {
+      const res = await apiFetch('/api/device/messages/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${deviceToken}`,
+        },
+        body: JSON.stringify({
+          app: syncApp,
+          sender: syncSender.trim() || syncContact.trim() || 'Mobile Contact',
+          contact: syncContact.trim(),
+          text: syncText.trim(),
+          direction: 'inbound',
+          userConsent: true,
+        }),
+      });
+      const data = await readApiJson<{ ok?: boolean }>(res);
+      if (res.ok && data.ok) {
+        setSyncText('');
+        setSyncChatStatus('Synced live to CTRL App & Chat Sync inbox!');
+        window.setTimeout(() => setSyncChatStatus(''), 3000);
+      } else {
+        setSyncChatStatus(data.error || 'Could not sync message.');
+      }
+    } catch {
+      setSyncChatStatus('Network error syncing message.');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   const handleSelfDisconnect = async () => {
     if (!deviceToken) return;
     stopSiren();
@@ -936,6 +946,14 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
                   <Sun className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{wakeLockActive ? 'Awake ON' : 'Keep Awake'}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSelfDisconnect()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                >
+                  <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Disconnect</span>
+                </button>
               </div>
             </div>
 
@@ -1039,14 +1057,9 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
                   />
                   <span>Synced Mobile Apps ({apps.length})</span>
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowTermuxHelp((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] text-[#7B61FF] hover:underline cursor-pointer"
-                >
-                  <Terminal className="h-3 w-3" />
-                  <span>Android Native Scan Guide</span>
-                </button>
+                <span className="text-[11px] text-slate-400">
+                  User-managed shortcuts only
+                </span>
               </div>
 
               <form
@@ -1124,41 +1137,90 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
 
-              {showTermuxHelp && (
-                <div className="rounded-lg border border-[#7B61FF]/30 bg-[#050B14] p-3 space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-white">
-                      Optional Android Termux Native Bridge (`pm list packages`)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(
-                            ANDROID_TERMUX_SCRIPT
-                          );
-                          setCopiedTermux(true);
-                          window.setTimeout(() => setCopiedTermux(false), 1500);
-                        } catch {
-                          // Ignore
-                        }
-                      }}
-                      className="text-[#00E5FF] hover:underline cursor-pointer"
-                    >
-                      {copiedTermux ? 'Copied!' : 'Copy Script'}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    Browsers isolate full OS package lists for privacy. Android
-                    users who want native OS package scanning &amp; direct app
-                    launches can run this local script in Termux.
-                  </p>
-                  <pre className="max-h-32 overflow-auto rounded bg-[#07101F] p-2 font-mono text-[10px] text-slate-300">
-                    {ANDROID_TERMUX_SCRIPT}
-                  </pre>
+            {/* Sync Chat Message / Notification to CTRL Dashboard */}
+            <div className="rounded-xl border border-emerald-500/30 bg-[#07101F] p-4 space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <MessageSquare className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                  <span>Sync Chat / WhatsApp Message to CTRL</span>
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Send any WhatsApp, Telegram, or SMS message from this phone
+                  straight to your CTRL dashboard&apos;s live Chat Sync inbox.
+                </p>
+              </div>
+              <form onSubmit={(e) => void handleSyncChatMessage(e)} className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={syncApp}
+                    onChange={(e) =>
+                      setSyncApp(
+                        e.target.value as 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'custom'
+                      )
+                    }
+                    aria-label="App channel"
+                    className="rounded-lg bg-[#050B14] border border-white/10 px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-400"
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="telegram">Telegram</option>
+                    <option value="sms">SMS</option>
+                    <option value="instagram">Instagram</option>
+                    <option value="email">Email</option>
+                    <option value="custom">Other App</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={syncSender}
+                    onChange={(e) => setSyncSender(e.target.value)}
+                    placeholder="Sender name (e.g. Ali)"
+                    aria-label="Sender name"
+                    className="rounded-lg bg-[#050B14] border border-white/10 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-400"
+                  />
+                  <input
+                    type="text"
+                    value={syncContact}
+                    onChange={(e) => setSyncContact(e.target.value)}
+                    placeholder="+923001234567 or @user"
+                    aria-label="Phone or handle"
+                    className="rounded-lg bg-[#050B14] border border-white/10 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-400"
+                  />
                 </div>
-              )}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={syncText}
+                    onChange={(e) => setSyncText(e.target.value)}
+                    placeholder="Paste or type message to sync to CTRL..."
+                    aria-label="Message text to sync"
+                    className="flex-1 min-w-0 rounded-lg bg-[#050B14] border border-white/10 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={syncBusy || !syncText.trim() || !syncMsgConsent}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#050B14] disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>{syncBusy ? 'Syncing...' : 'Sync'}</span>
+                  </button>
+                </div>
+                <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={syncMsgConsent}
+                    onChange={(e) => setSyncMsgConsent(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 accent-emerald-400 shrink-0"
+                  />
+                  <span>
+                    <strong className="text-white">User Permission (Required):</strong>{' '}
+                    I am manually choosing to send this message to my own CTRL workspace.
+                  </span>
+                </label>
+                {syncChatStatus && (
+                  <p className="text-[11px] font-mono text-emerald-300">{syncChatStatus}</p>
+                )}
+              </form>
             </div>
 
             {/* Incoming Commands Feed */}
@@ -1281,11 +1343,11 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
             <button
               type="button"
-              onClick={handleSelfDisconnect}
+              onClick={() => void handleSelfDisconnect()}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-sm font-medium text-rose-200 hover:bg-rose-500/20 transition-colors cursor-pointer"
             >
               <Power className="h-4 w-4" aria-hidden="true" />
-              <span>Emergency Disconnect This Device</span>
+              <span>Disconnect This Device</span>
             </button>
           </div>
         ) : (
@@ -1398,21 +1460,41 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
               </div>
             </div>
 
-            <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={consentChecked}
-                onChange={(e) => {
-                  setConsentChecked(e.target.checked);
-                  if (submitError) setSubmitError('');
-                }}
-                className="mt-0.5 h-4 w-4 accent-[#00E5FF]"
-              />
-              <span>
-                I confirm I own or have permission to register this device in my
-                CTRL account and sync its mobile apps list.
-              </span>
-            </label>
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={permissionChecked}
+                  onChange={(e) => {
+                    setPermissionChecked(e.target.checked);
+                    if (submitError) setSubmitError('');
+                  }}
+                  className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+                />
+                <span>
+                  <strong className="text-white">User Device Permission (Required):</strong>{' '}
+                  I confirm I own or have explicit permission to pair this device
+                  to my CTRL account and manage its user-selected app shortcuts.
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={agreementChecked}
+                  onChange={(e) => {
+                    setAgreementChecked(e.target.checked);
+                    if (submitError) setSubmitError('');
+                  }}
+                  className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+                />
+                <span>
+                  <strong className="text-white">User Agreement (Required):</strong>{' '}
+                  I agree to the CTRL Terms of Service and Privacy Policy and
+                  understand I can disconnect this device anytime.
+                </span>
+              </label>
+            </div>
 
             {submitError && (
               <p className="text-xs text-rose-400" role="alert">
@@ -1430,10 +1512,10 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="flex-1 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2.5 text-sm font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                disabled={submitting || !permissionChecked || !agreementChecked}
+                className="flex-1 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2.5 text-sm font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-45 cursor-pointer"
               >
-                {submitting ? 'Pairing...' : 'Verify PIN & Pair Robot'}
+                {submitting ? 'Pairing...' : 'Verify PIN & Pair Device'}
               </button>
             </div>
           </form>

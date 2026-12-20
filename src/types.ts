@@ -573,4 +573,58 @@ export interface TeamMembershipSummary {
   addedAt: string;
 }
 
+export type SyncedAppChannel =
+  | 'whatsapp'
+  | 'telegram'
+  | 'sms'
+  | 'instagram'
+  | 'email'
+  | 'slack'
+  | 'custom';
 
+export type ChatDeliveryChannel =
+  | 'notification-sync'
+  | 'device-relay'
+  | 'direct-link'
+  | 'whatsapp-cloud-api';
+
+export interface SyncedChatMessage {
+  id: string;
+  threadId: string;
+  direction: 'inbound' | 'outbound';
+  senderName: string;
+  text: string;
+  deliveryChannel: ChatDeliveryChannel;
+  status: 'received' | 'sent' | 'queued-on-device' | 'opened-link' | 'failed';
+  deviceId?: string;
+  deviceName?: string;
+  errorDetail?: string;
+  createdAt: string;
+}
+
+export interface SyncedChatThread {
+  id: string;
+  ownerAccountKey: string;
+  app: SyncedAppChannel;
+  appLabel: string;
+  contactName: string;
+  contactHandle: string;
+  deviceId?: string;
+  deviceName?: string;
+  unreadCount: number;
+  lastMessagePreview: string;
+  lastMessageAt: string;
+  messages: SyncedChatMessage[];
+}
+
+export interface ChatBridgeConfigSummary {
+  ownerAccountKey: string;
+  hasBridgeToken: boolean;
+  bridgeTokenCreatedAt?: string;
+  whatsappCloudConfigured: boolean;
+  whatsappWebhookPath: string;
+  androidBridgePath: string;
+  consentAccepted: boolean;
+  permissionAcceptedAt?: string;
+  agreementAcceptedAt?: string;
+}

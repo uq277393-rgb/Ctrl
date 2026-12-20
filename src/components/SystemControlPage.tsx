@@ -1182,11 +1182,11 @@ export const SystemControlPage: React.FC<SystemControlPageProps> = ({
             <Terminal className="h-5 w-5 text-[#7B61FF]" aria-hidden="true" />
             <div>
               <h2 className="text-base font-semibold text-white">
-                How to Control Your Real PC or Android (Termux) from CTRL
+                How to Connect Your Own Authorized Workstation to CTRL
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Browsers cannot touch OS hardware directly for security. Run
-                this lightweight Node.js bridge on your own machine to link it.
+                this lightweight Node.js companion on a machine you own to link it.
               </p>
             </div>
           </div>
@@ -1202,8 +1202,8 @@ export const SystemControlPage: React.FC<SystemControlPageProps> = ({
           <div className="border-t border-white/8 p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <p className="text-xs text-slate-300 leading-relaxed">
-                1. Save this script on your Windows/Mac/Linux PC or Termux
-                Android as <code className="text-[#00E5FF]">ctrl-agent.mjs</code>.
+                1. Save this script on your Windows, Mac, or Linux workstation as{' '}
+                <code className="text-[#00E5FF]">ctrl-agent.mjs</code>.
                 <br />
                 2. Run with a strong secret token, then add{' '}
                 <code className="text-[#00E5FF]">http://127.0.0.1:8787</code> (or

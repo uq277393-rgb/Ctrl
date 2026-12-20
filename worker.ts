@@ -49,6 +49,11 @@ export interface Env {
   APP_URL?: string;
   BACKEND_URL?: string;
   CTRL_SESSION_SECRET?: string;
+  WHATSAPP_ACCESS_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN?: string;
+  WHATSAPP_APP_SECRET?: string;
+  WHATSAPP_OWNER_ACCOUNT_KEY?: string;
 }
 
 const FIREBASE_PROJECT_ID = firebaseConfig.projectId || 'circular-well-q01dl';
@@ -127,8 +132,8 @@ interface GoogleJwk extends JsonWebKey {
 
 let cachedJwks: { keys: GoogleJwk[]; expiresAt: number } | null = null;
 
-async function getFirebasePublicKeys(): Promise<GoogleJwk[]> {
-  if (cachedJwks && Date.now() < cachedJwks.expiresAt) {
+async function getFirebasePublicKeys(forceRefresh = false): Promise<GoogleJwk[]> {
+  if (!forceRefresh && cachedJwks && Date.now() < cachedJwks.expiresAt) {
     return cachedJwks.keys;
   }
   const resp = await fetch(
@@ -187,8 +192,12 @@ async function verifyFirebaseIdToken(token: string): Promise<{
   }
 
   try {
-    const keys = await getFirebasePublicKeys();
-    const jwk = keys.find((k) => k.kid === header.kid);
+    let keys = await getFirebasePublicKeys();
+    let jwk = keys.find((k) => k.kid === header.kid);
+    if (!jwk) {
+      keys = await getFirebasePublicKeys(true);
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
     if (!jwk) return { ok: false };
 
     const cryptoKey = await crypto.subtle.importKey(
@@ -902,6 +911,44 @@ export class CtrlStateDO {
   private schedulesStore: StoredBackgroundSchedule[] = [];
   private hooksStore: StoredWebhookEndpoint[] = [];
   private teamsStore: StoredTeamWorkspace[] = [];
+  private chatBridgeStore: {
+    threads: Array<{
+      id: string;
+      ownerAccountKey: string;
+      app: 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'slack' | 'custom';
+      appLabel: string;
+      contactName: string;
+      contactHandle: string;
+      deviceId?: string;
+      deviceName?: string;
+      unreadCount: number;
+      lastMessagePreview: string;
+      lastMessageAt: string;
+      messages: Array<{
+        id: string;
+        threadId: string;
+        direction: 'inbound' | 'outbound';
+        senderName: string;
+        text: string;
+        deliveryChannel: 'notification-sync' | 'device-relay' | 'direct-link' | 'whatsapp-cloud-api';
+        status: 'received' | 'sent' | 'queued-on-device' | 'opened-link' | 'failed';
+        deviceId?: string;
+        deviceName?: string;
+        errorDetail?: string;
+        createdAt: string;
+      }>;
+    }>;
+    tokens: Array<{
+      ownerAccountKey: string;
+      tokenHash: string;
+      createdAt: string;
+    }>;
+    consents: Array<{
+      ownerAccountKey: string;
+      permissionAcceptedAt: string;
+      agreementAcceptedAt: string;
+    }>;
+  } = { threads: [], tokens: [], consents: [] };
 
   private deviceSockets = new Map<string, Set<CfWebSocket>>();
   private workspaceSockets = new Map<string, Set<CfWebSocket>>();
@@ -954,6 +1001,18 @@ export class CtrlStateDO {
       this.schedulesStore = this.getKv<StoredBackgroundSchedule[]>('schedules', []);
       this.hooksStore = this.getKv<StoredWebhookEndpoint[]>('hooks', []);
       this.teamsStore = this.getKv<StoredTeamWorkspace[]>('teams', []);
+      const rawChat = this.getKv<{ threads?: unknown[]; tokens?: unknown[]; consents?: unknown[] }>('chat_bridge', {});
+      this.chatBridgeStore = {
+        threads: Array.isArray(rawChat.threads)
+          ? (rawChat.threads as typeof this.chatBridgeStore.threads)
+          : [],
+        tokens: Array.isArray(rawChat.tokens)
+          ? (rawChat.tokens as typeof this.chatBridgeStore.tokens)
+          : [],
+        consents: Array.isArray(rawChat.consents)
+          ? (rawChat.consents as typeof this.chatBridgeStore.consents)
+          : [],
+      };
     });
   }
 
@@ -1008,6 +1067,158 @@ export class CtrlStateDO {
 
   private saveTeamsStore(): void {
     this.putKv('teams', this.teamsStore);
+  }
+
+  private saveChatBridgeStore(): void {
+    this.putKv('chat_bridge', this.chatBridgeStore);
+  }
+
+  private normalizeSyncedApp(raw: unknown): {
+    app: 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'slack' | 'custom';
+    appLabel: string;
+  } {
+    const lower = cleanString(raw, 40, 'whatsapp').toLowerCase();
+    if (lower.includes('whatsapp') || lower.includes('com.whatsapp')) {
+      return { app: 'whatsapp', appLabel: 'WhatsApp' };
+    }
+    if (lower.includes('telegram') || lower.includes('org.telegram')) {
+      return { app: 'telegram', appLabel: 'Telegram' };
+    }
+    if (lower === 'sms' || lower.includes('message') || lower.includes('mms')) {
+      return { app: 'sms', appLabel: 'Messages (SMS)' };
+    }
+    if (lower.includes('insta')) {
+      return { app: 'instagram', appLabel: 'Instagram' };
+    }
+    if (lower.includes('mail') || lower.includes('gmail')) {
+      return { app: 'email', appLabel: 'Email' };
+    }
+    if (lower.includes('slack')) {
+      return { app: 'slack', appLabel: 'Slack' };
+    }
+    return { app: 'custom', appLabel: cleanString(raw, 32, 'Mobile App') };
+  }
+
+  private buildAppDeepLink(
+    app: 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'slack' | 'custom',
+    contactHandle: string,
+    text: string
+  ): string {
+    const encodedText = encodeURIComponent(text.slice(0, 400));
+    const digits = contactHandle.replace(/[^\d]/g, '').slice(0, 18);
+    if (app === 'whatsapp') {
+      return digits.length >= 7
+        ? `https://wa.me/${digits}?text=${encodedText}`
+        : `https://api.whatsapp.com/send?text=${encodedText}`;
+    }
+    if (app === 'sms') {
+      return digits ? `sms:${digits}?body=${encodedText}` : `sms:?body=${encodedText}`;
+    }
+    if (app === 'telegram') {
+      const cleanHandle = contactHandle.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '');
+      return cleanHandle ? `https://t.me/${cleanHandle}` : `tg://msg?text=${encodedText}`;
+    }
+    if (app === 'email') {
+      return `mailto:${encodeURIComponent(contactHandle.trim().slice(0, 120))}?body=${encodedText}`;
+    }
+    if (app === 'instagram') {
+      const cleanHandle = contactHandle.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '');
+      return cleanHandle
+        ? `https://www.instagram.com/${cleanHandle}/`
+        : 'https://www.instagram.com/direct/inbox/';
+    }
+    return `https://wa.me/${digits}?text=${encodedText}`;
+  }
+
+  private upsertSyncedChatMessage(params: {
+    ownerAccountKey: string;
+    app: 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'slack' | 'custom';
+    appLabel: string;
+    contactName: string;
+    contactHandle: string;
+    text: string;
+    direction: 'inbound' | 'outbound';
+    senderName: string;
+    deliveryChannel: 'notification-sync' | 'device-relay' | 'direct-link' | 'whatsapp-cloud-api';
+    status: 'received' | 'sent' | 'queued-on-device' | 'opened-link' | 'failed';
+    deviceId?: string;
+    deviceName?: string;
+    errorDetail?: string;
+    incrementUnread?: boolean;
+  }) {
+    const nowIso = new Date().toISOString();
+    const cleanHandle = params.contactHandle.trim().slice(0, 120);
+    const cleanName = params.contactName.trim().slice(0, 80) || cleanHandle || params.appLabel;
+    const handleDigits = cleanHandle.replace(/[^\d]/g, '').slice(0, 18);
+
+    let thread = this.chatBridgeStore.threads.find((t) => {
+      if (t.ownerAccountKey !== params.ownerAccountKey || t.app !== params.app) return false;
+      if (handleDigits.length >= 7 && t.contactHandle.replace(/[^\d]/g, '').slice(0, 18) === handleDigits) {
+        return true;
+      }
+      if (cleanHandle && t.contactHandle.toLowerCase() === cleanHandle.toLowerCase()) {
+        return true;
+      }
+      return t.contactName.toLowerCase() === cleanName.toLowerCase();
+    });
+
+    if (!thread) {
+      thread = {
+        id: randomUuid(),
+        ownerAccountKey: params.ownerAccountKey,
+        app: params.app,
+        appLabel: params.appLabel,
+        contactName: cleanName,
+        contactHandle: cleanHandle,
+        deviceId: params.deviceId,
+        deviceName: params.deviceName,
+        unreadCount: 0,
+        lastMessagePreview: '',
+        lastMessageAt: nowIso,
+        messages: [],
+      };
+      this.chatBridgeStore.threads.unshift(thread);
+    } else {
+      if (params.deviceId) thread.deviceId = params.deviceId;
+      if (params.deviceName) thread.deviceName = params.deviceName;
+      if (cleanName && thread.contactName === thread.contactHandle) {
+        thread.contactName = cleanName;
+      }
+    }
+
+    const message = {
+      id: randomUuid(),
+      threadId: thread.id,
+      direction: params.direction,
+      senderName: params.senderName.slice(0, 80),
+      text: params.text.slice(0, 2000),
+      deliveryChannel: params.deliveryChannel,
+      status: params.status,
+      deviceId: params.deviceId,
+      deviceName: params.deviceName,
+      errorDetail: params.errorDetail,
+      createdAt: nowIso,
+    };
+
+    thread.messages = [...thread.messages, message].slice(-120);
+    thread.lastMessagePreview = message.text.slice(0, 120);
+    thread.lastMessageAt = nowIso;
+    if (params.incrementUnread) {
+      thread.unreadCount = Math.min(999, (thread.unreadCount || 0) + 1);
+    }
+
+    this.chatBridgeStore.threads.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+    this.chatBridgeStore.threads = this.chatBridgeStore.threads.slice(0, 400);
+    this.saveChatBridgeStore();
+
+    this.pushToWorkspace(params.ownerAccountKey, {
+      type: 'chat:message',
+      threadId: thread.id,
+      thread,
+      message,
+    });
+
+    return { thread, message };
   }
 
   private async scheduleNextAlarm(): Promise<void> {
@@ -2395,6 +2606,16 @@ export class CtrlStateDO {
       if (eff.siteConfig.maintenanceMode && !caller.isAdmin) {
         return json({ ok: false, error: eff.siteConfig.maintenanceMessage }, 503);
       }
+      if (body.agreementAccepted !== true) {
+        return json(
+          {
+            ok: false,
+            error:
+              'Please accept the User Agreement and Owner Authorization checkbox before generating a pairing link.',
+          },
+          400
+        );
+      }
       const ownedCount = this.store.devices.filter(
         (d) => d.ownerAccountKey === caller.accountKey
       ).length;
@@ -2602,9 +2823,17 @@ export class CtrlStateDO {
 
     if (method === 'POST' && (path === '/api/enroll' || path === '/api/pair/complete')) {
       const rawToken = cleanString(body.token, 128);
-      if (body.consent !== true) {
+      if (
+        body.consent !== true ||
+        body.permissionConsent !== true ||
+        body.userAgreementAccepted !== true
+      ) {
         return json(
-          { ok: false, error: 'Explicit user consent is required to pair this device.' },
+          {
+            ok: false,
+            error:
+              'Both User Device Permission and User Agreement checkboxes must be accepted to pair this device.',
+          },
           400
         );
       }
@@ -2751,6 +2980,40 @@ export class CtrlStateDO {
           deviceName: device.deviceName,
         });
         return json({ ok: true, count: device.apps.length });
+      }
+
+      if (method === 'POST' && path === '/api/device/messages/sync') {
+        if (body.userConsent !== true) {
+          return json(
+            { ok: false, error: 'User permission checkbox is required before syncing a message.' },
+            400
+          );
+        }
+        const { app: appKey, appLabel } = this.normalizeSyncedApp(body.app);
+        const contactName = cleanString(body.sender || body.contactName, 80);
+        const contactHandle = cleanString(body.contact || body.contactHandle, 120);
+        const text = cleanString(body.text || body.message, 2000);
+        const direction = body.direction === 'outbound' ? 'outbound' : 'inbound';
+        if (!text) return json({ ok: false, error: 'Message text is required.' }, 400);
+
+        device.lastSeen = new Date().toISOString();
+        this.saveStore();
+        const saved = this.upsertSyncedChatMessage({
+          ownerAccountKey: device.ownerAccountKey,
+          app: appKey,
+          appLabel,
+          contactName: contactName || contactHandle || `${appLabel} Contact`,
+          contactHandle,
+          text,
+          direction,
+          senderName: direction === 'inbound' ? contactName || contactHandle || appLabel : device.deviceName,
+          deliveryChannel: 'notification-sync',
+          status: direction === 'inbound' ? 'received' : 'sent',
+          deviceId: device.id,
+          deviceName: device.deviceName,
+          incrementUnread: direction === 'inbound',
+        });
+        return json({ ok: true, threadId: saved.thread.id, messageId: saved.message.id });
       }
 
       if (method === 'POST' && path === '/api/device/location') {
@@ -3480,6 +3743,502 @@ export class CtrlStateDO {
       return json({ ok: true, workspace: ownTeam });
     }
 
+    // --- CONNECTED DEVICE APPS & WHATSAPP / CHAT SYNC BRIDGE ---
+    if (method === 'GET' && path === '/api/chat-bridge/state') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const threads = this.chatBridgeStore.threads
+        .filter((t) => t.ownerAccountKey === caller.accountKey)
+        .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+      const tokenRec = this.chatBridgeStore.tokens.find((t) => t.ownerAccountKey === caller.accountKey);
+      const consentRec = this.chatBridgeStore.consents.find((c) => c.ownerAccountKey === caller.accountKey);
+      return json({
+        ok: true,
+        threads,
+        config: {
+          ownerAccountKey: caller.accountKey,
+          hasBridgeToken: Boolean(tokenRec),
+          bridgeTokenCreatedAt: tokenRec?.createdAt,
+          whatsappCloudConfigured: Boolean(
+            (this.env.WHATSAPP_ACCESS_TOKEN || '').trim() &&
+              (this.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+          ),
+          whatsappWebhookPath: '/api/webhooks/whatsapp',
+          androidBridgePath: `/api/bridge/incoming/${encodeURIComponent(caller.accountKey)}`,
+          consentAccepted: Boolean(
+            consentRec?.permissionAcceptedAt && consentRec?.agreementAcceptedAt
+          ),
+          permissionAcceptedAt: consentRec?.permissionAcceptedAt,
+          agreementAcceptedAt: consentRec?.agreementAcceptedAt,
+        },
+      });
+    }
+
+    if (method === 'POST' && path === '/api/chat-bridge/consent') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const eff = this.getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      if (eff.status === 'suspended') {
+        return json({ ok: false, error: 'Account is suspended.' }, 403);
+      }
+      if (body.permissionAccepted !== true || body.agreementAccepted !== true) {
+        return json(
+          { ok: false, error: 'Both User Permission and User Agreement checkboxes are required.' },
+          400
+        );
+      }
+      const nowIso = new Date().toISOString();
+      this.chatBridgeStore.consents = [
+        {
+          ownerAccountKey: caller.accountKey,
+          permissionAcceptedAt: nowIso,
+          agreementAcceptedAt: nowIso,
+        },
+        ...this.chatBridgeStore.consents.filter((c) => c.ownerAccountKey !== caller.accountKey),
+      ].slice(0, 500);
+      this.saveChatBridgeStore();
+      return json({
+        ok: true,
+        consentAccepted: true,
+        permissionAcceptedAt: nowIso,
+        agreementAcceptedAt: nowIso,
+      });
+    }
+
+    if (method === 'POST' && path === '/api/chat-bridge/disconnect') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      this.chatBridgeStore.tokens = this.chatBridgeStore.tokens.filter(
+        (t) => t.ownerAccountKey !== caller.accountKey
+      );
+      this.chatBridgeStore.consents = this.chatBridgeStore.consents.filter(
+        (c) => c.ownerAccountKey !== caller.accountKey
+      );
+      this.saveChatBridgeStore();
+      return json({
+        ok: true,
+        consentAccepted: false,
+        hasBridgeToken: false,
+      });
+    }
+
+    if (method === 'POST' && path === '/api/chat-bridge/token/rotate') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const eff = this.getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      if (eff.status === 'suspended') {
+        return json({ ok: false, error: 'Account is suspended.' }, 403);
+      }
+      const consentRec = this.chatBridgeStore.consents.find(
+        (c) => c.ownerAccountKey === caller.accountKey
+      );
+      if (!consentRec?.permissionAcceptedAt || !consentRec?.agreementAcceptedAt) {
+        return json(
+          {
+            ok: false,
+            error:
+              'Accept both User Permission and User Agreement checkboxes before generating a webhook token.',
+          },
+          403
+        );
+      }
+      const rawToken = `cb_${randomHex(24)}`;
+      const nowIso = new Date().toISOString();
+      const tokenHash = await sha256Hex(rawToken);
+      this.chatBridgeStore.tokens = [
+        { ownerAccountKey: caller.accountKey, tokenHash, createdAt: nowIso },
+        ...this.chatBridgeStore.tokens.filter((t) => t.ownerAccountKey !== caller.accountKey),
+      ].slice(0, 500);
+      this.saveChatBridgeStore();
+      return json({
+        ok: true,
+        bridgeToken: rawToken,
+        createdAt: nowIso,
+        androidBridgePath: `/api/bridge/incoming/${encodeURIComponent(caller.accountKey)}`,
+      });
+    }
+
+    if (method === 'POST' && path === '/api/chat-bridge/threads') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const consentRec = this.chatBridgeStore.consents.find(
+        (c) => c.ownerAccountKey === caller.accountKey
+      );
+      if (!consentRec?.permissionAcceptedAt || !consentRec?.agreementAcceptedAt) {
+        return json(
+          {
+            ok: false,
+            error:
+              'Accept both User Permission and User Agreement checkboxes before creating conversations.',
+          },
+          403
+        );
+      }
+      const { app: appKey, appLabel } = this.normalizeSyncedApp(body.app);
+      const contactName = cleanString(body.contactName, 80);
+      const contactHandle = cleanString(body.contactHandle, 120);
+      const deviceId = cleanString(body.deviceId, 80) || undefined;
+      const customAppLabel =
+        appKey === 'custom' ? cleanString(body.appLabel, 32, appLabel) : appLabel;
+      if (!contactName && !contactHandle) {
+        return json({ ok: false, error: 'Enter a contact name or phone number.' }, 400);
+      }
+      const dev = deviceId
+        ? this.store.devices.find((d) => d.id === deviceId && d.ownerAccountKey === caller.accountKey)
+        : undefined;
+      const handleDigits = contactHandle.replace(/[^\d]/g, '').slice(0, 18);
+      let existing = this.chatBridgeStore.threads.find((t) => {
+        if (t.ownerAccountKey !== caller.accountKey || t.app !== appKey) return false;
+        if (handleDigits.length >= 7 && t.contactHandle.replace(/[^\d]/g, '').slice(0, 18) === handleDigits) {
+          return true;
+        }
+        if (contactHandle && t.contactHandle.toLowerCase() === contactHandle.toLowerCase()) return true;
+        return Boolean(contactName) && t.contactName.toLowerCase() === contactName.toLowerCase();
+      });
+      if (!existing) {
+        existing = {
+          id: randomUuid(),
+          ownerAccountKey: caller.accountKey,
+          app: appKey,
+          appLabel: customAppLabel,
+          contactName: contactName || contactHandle,
+          contactHandle,
+          deviceId,
+          deviceName: dev?.deviceName,
+          unreadCount: 0,
+          lastMessagePreview: 'Conversation ready',
+          lastMessageAt: new Date().toISOString(),
+          messages: [],
+        };
+        this.chatBridgeStore.threads.unshift(existing);
+        this.chatBridgeStore.threads = this.chatBridgeStore.threads.slice(0, 400);
+        this.saveChatBridgeStore();
+      }
+      return json({ ok: true, thread: existing });
+    }
+
+    const chatReadMatch = path.match(/^\/api\/chat-bridge\/threads\/([^/]+)\/read$/);
+    if (method === 'POST' && chatReadMatch) {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const id = decodeURIComponent(chatReadMatch[1]).slice(0, 80);
+      const thread = this.chatBridgeStore.threads.find(
+        (t) => t.id === id && t.ownerAccountKey === caller.accountKey
+      );
+      if (!thread) return json({ ok: false, error: 'Thread not found.' }, 404);
+      thread.unreadCount = 0;
+      this.saveChatBridgeStore();
+      return json({ ok: true });
+    }
+
+    const chatDelMatch = path.match(/^\/api\/chat-bridge\/threads\/([^/]+)$/);
+    if (method === 'DELETE' && chatDelMatch) {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const id = decodeURIComponent(chatDelMatch[1]).slice(0, 80);
+      const before = this.chatBridgeStore.threads.length;
+      this.chatBridgeStore.threads = this.chatBridgeStore.threads.filter(
+        (t) => !(t.id === id && t.ownerAccountKey === caller.accountKey)
+      );
+      if (this.chatBridgeStore.threads.length === before) {
+        return json({ ok: false, error: 'Thread not found.' }, 404);
+      }
+      this.saveChatBridgeStore();
+      return json({ ok: true });
+    }
+
+    const chatSendMatch = path.match(/^\/api\/chat-bridge\/threads\/([^/]+)\/send$/);
+    if (method === 'POST' && chatSendMatch) {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const eff = this.getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      if (eff.status === 'suspended') {
+        return json({ ok: false, error: 'Account is suspended.' }, 403);
+      }
+      const id = decodeURIComponent(chatSendMatch[1]).slice(0, 80);
+      const text = cleanString(body.text, 2000);
+      const requestedChannel = cleanString(body.channel, 32);
+      const requestedDeviceId = cleanString(body.deviceId, 80);
+      if (!text) return json({ ok: false, error: 'Message text cannot be empty.' }, 400);
+
+      const consentRec = this.chatBridgeStore.consents.find(
+        (c) => c.ownerAccountKey === caller.accountKey
+      );
+      if (!consentRec?.permissionAcceptedAt || !consentRec?.agreementAcceptedAt) {
+        return json(
+          {
+            ok: false,
+            error:
+              'Accept both User Permission and User Agreement checkboxes before sending messages.',
+          },
+          403
+        );
+      }
+      const thread = this.chatBridgeStore.threads.find(
+        (t) => t.id === id && t.ownerAccountKey === caller.accountKey
+      );
+      if (!thread) return json({ ok: false, error: 'Conversation thread not found.' }, 404);
+
+      const deepLink = this.buildAppDeepLink(thread.app, thread.contactHandle, text);
+      let deliveryChannel: 'device-relay' | 'direct-link' | 'whatsapp-cloud-api' =
+        requestedChannel === 'whatsapp-cloud-api' || requestedChannel === 'direct-link'
+          ? requestedChannel
+          : 'device-relay';
+      let status: 'sent' | 'queued-on-device' | 'opened-link' | 'failed' = 'sent';
+      let errorDetail: string | undefined;
+      let targetDeviceId = requestedDeviceId || thread.deviceId;
+      let targetDeviceName = thread.deviceName;
+
+      if (deliveryChannel === 'whatsapp-cloud-api') {
+        const waToken = (this.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+        const waPhoneId = (this.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+        const recipient = thread.contactHandle.replace(/[^\d]/g, '').slice(0, 18);
+        if (!waToken || !waPhoneId) {
+          status = 'failed';
+          errorDetail = 'WhatsApp Cloud API credentials are not configured on Worker secrets.';
+        } else if (recipient.length < 8) {
+          status = 'failed';
+          errorDetail = 'Add a full phone number with country code (e.g. +923001234567).';
+        } else {
+          try {
+            const apiResp = await fetch(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(waPhoneId)}/messages`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${waToken}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  messaging_product: 'whatsapp',
+                  to: recipient,
+                  type: 'text',
+                  text: { body: text },
+                }),
+              }
+            );
+            if (!apiResp.ok) {
+              const errBody = await apiResp.text().catch(() => '');
+              status = 'failed';
+              errorDetail = `WhatsApp Cloud API returned ${apiResp.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`;
+            } else {
+              status = 'sent';
+            }
+          } catch {
+            status = 'failed';
+            errorDetail = 'Network error contacting Meta WhatsApp Cloud API.';
+          }
+        }
+      } else if (deliveryChannel === 'direct-link') {
+        status = 'opened-link';
+      } else {
+        const ownedDevices = this.store.devices.filter(
+          (d) => d.ownerAccountKey === caller.accountKey
+        );
+        const targetDevice =
+          ownedDevices.find((d) => d.id === targetDeviceId) ||
+          ownedDevices.find((d) => d.kind === 'Mobile') ||
+          ownedDevices[0];
+        if (!targetDevice) {
+          deliveryChannel = 'direct-link';
+          status = 'opened-link';
+        } else if (targetDevice.locked) {
+          status = 'failed';
+          targetDeviceId = targetDevice.id;
+          targetDeviceName = targetDevice.deviceName;
+          errorDetail = `Device "${targetDevice.deviceName}" has Control Lock ON.`;
+        } else {
+          targetDeviceId = targetDevice.id;
+          targetDeviceName = targetDevice.deviceName;
+          const cmd: RemoteCommand = {
+            id: randomUuid(),
+            type: 'launch-app',
+            title: `${thread.appLabel} → ${thread.contactName}: ${text.slice(0, 48)}`,
+            payload: deepLink.slice(0, 500),
+            status: 'queued',
+            createdAt: new Date().toISOString(),
+          };
+          if (this.pushToDevice(targetDevice.id, { type: 'commands', commands: [cmd] })) {
+            cmd.status = 'delivered';
+          }
+          targetDevice.commands = [cmd, ...targetDevice.commands].slice(0, 25);
+          this.saveStore();
+          status = cmd.status === 'delivered' ? 'sent' : 'queued-on-device';
+        }
+      }
+
+      const saved = this.upsertSyncedChatMessage({
+        ownerAccountKey: caller.accountKey,
+        app: thread.app,
+        appLabel: thread.appLabel,
+        contactName: thread.contactName,
+        contactHandle: thread.contactHandle,
+        text,
+        direction: 'outbound',
+        senderName: caller.displayName,
+        deliveryChannel,
+        status,
+        deviceId: targetDeviceId,
+        deviceName: targetDeviceName,
+        errorDetail,
+        incrementUnread: false,
+      });
+
+      return json({
+        ok: true,
+        thread: saved.thread,
+        message: saved.message,
+        deepLink,
+        errorDetail,
+      });
+    }
+
+    const bridgeIncomingMatch = path.match(/^\/api\/bridge\/incoming\/([^/]+)$/);
+    if (method === 'POST' && bridgeIncomingMatch) {
+      const ownerKey = cleanString(decodeURIComponent(bridgeIncomingMatch[1]), 128);
+      const headerTok = cleanString(request.headers.get('X-CTRL-Bridge-Token'), 160);
+      const bearerTok = this.getBearer(request);
+      const queryTok = cleanString(url.searchParams.get('token'), 160);
+      const provided = headerTok || bearerTok || queryTok;
+      const rec = this.chatBridgeStore.tokens.find((t) => t.ownerAccountKey === ownerKey);
+      const providedHash = provided ? await sha256Hex(provided) : '';
+      if (!rec || !providedHash || !safeEqualHex(providedHash, rec.tokenHash)) {
+        return json({ ok: false, error: 'Invalid or missing CTRL Bridge Token.' }, 401);
+      }
+
+      const { app: appKey, appLabel } = this.normalizeSyncedApp(body.app || body.packageName);
+      const contactName = cleanString(body.sender || body.title || body.contactName, 80);
+      const contactHandle = cleanString(body.contact || body.phone || body.handle, 120);
+      const text = cleanString(body.text || body.message || body.body, 2000);
+      const deviceName = cleanString(body.deviceName, 64, 'Android Notification Bridge');
+      if (!text) return json({ ok: false, error: 'Notification text is required.' }, 400);
+
+      const saved = this.upsertSyncedChatMessage({
+        ownerAccountKey: ownerKey,
+        app: appKey,
+        appLabel,
+        contactName: contactName || contactHandle || `${appLabel} Alert`,
+        contactHandle,
+        text,
+        direction: 'inbound',
+        senderName: contactName || appLabel,
+        deliveryChannel: 'notification-sync',
+        status: 'received',
+        deviceName,
+        incrementUnread: true,
+      });
+      return json({ ok: true, threadId: saved.thread.id, messageId: saved.message.id });
+    }
+
+    if (method === 'GET' && path === '/api/webhooks/whatsapp') {
+      const mode = cleanString(url.searchParams.get('hub.mode'), 32);
+      const verifyTok = cleanString(url.searchParams.get('hub.verify_token'), 160);
+      const challenge = cleanString(url.searchParams.get('hub.challenge'), 200);
+      const expected = (this.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
+      if (
+        mode === 'subscribe' &&
+        expected &&
+        verifyTok &&
+        safeEqualHex(await sha256Hex(verifyTok), await sha256Hex(expected))
+      ) {
+        return new Response(challenge, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      }
+      return new Response('Verification failed', { status: 403 });
+    }
+
+    if (method === 'POST' && path === '/api/webhooks/whatsapp') {
+      const appSecret = (this.env.WHATSAPP_APP_SECRET || '').trim();
+      if (appSecret) {
+        const sigHeader = cleanString(request.headers.get('X-Hub-Signature-256'), 128);
+        if (!sigHeader.startsWith('sha256=')) {
+          return json({ ok: false, error: 'Missing webhook signature.' }, 401);
+        }
+        const computed = `sha256=${await hmacSignHex(appSecret, JSON.stringify(body || {}))}`;
+        if (!safeEqualHex(await sha256Hex(sigHeader), await sha256Hex(computed))) {
+          return json({ ok: false, error: 'Invalid webhook signature.' }, 401);
+        }
+      }
+
+      const entries = Array.isArray(body.entry) ? body.entry : [];
+      const configuredOwner = cleanString(this.env.WHATSAPP_OWNER_ACCOUNT_KEY, 128);
+      for (const entry of entries) {
+        const changes = Array.isArray((entry as { changes?: unknown[] })?.changes)
+          ? (entry as { changes: Array<{ value?: Record<string, unknown> }> }).changes
+          : [];
+        for (const change of changes) {
+          const value = change?.value || {};
+          const contacts = Array.isArray(value.contacts)
+            ? (value.contacts as Array<{ wa_id?: string; profile?: { name?: string } }>)
+            : [];
+          const messages = Array.isArray(value.messages)
+            ? (value.messages as Array<{
+                from?: string;
+                type?: string;
+                text?: { body?: string };
+                button?: { text?: string };
+              }>)
+            : [];
+          for (const msg of messages) {
+            const fromDigits = String(msg?.from || '').replace(/[^\d]/g, '').slice(0, 18);
+            const textBody = cleanString(
+              msg?.text?.body || msg?.button?.text || `[${cleanString(msg?.type, 24, 'media')}]`,
+              2000
+            );
+            if (!fromDigits || !textBody) continue;
+            const matchedContact = contacts.find(
+              (c) => String(c?.wa_id || '').replace(/[^\d]/g, '').slice(0, 18) === fromDigits
+            );
+            const profileName = cleanString(matchedContact?.profile?.name, 80, `+${fromDigits}`);
+            const matchedThread = this.chatBridgeStore.threads.find(
+              (t) =>
+                t.app === 'whatsapp' &&
+                t.contactHandle.replace(/[^\d]/g, '').slice(0, 18) === fromDigits
+            );
+            const ownerKey =
+              matchedThread?.ownerAccountKey ||
+              configuredOwner ||
+              this.chatBridgeStore.tokens[0]?.ownerAccountKey ||
+              '';
+            if (!ownerKey) continue;
+            this.upsertSyncedChatMessage({
+              ownerAccountKey: ownerKey,
+              app: 'whatsapp',
+              appLabel: 'WhatsApp',
+              contactName: profileName,
+              contactHandle: `+${fromDigits}`,
+              text: textBody,
+              direction: 'inbound',
+              senderName: profileName,
+              deliveryChannel: 'whatsapp-cloud-api',
+              status: 'received',
+              deviceName: 'WhatsApp Cloud API',
+              incrementUnread: true,
+            });
+          }
+        }
+      }
+      return json({ ok: true });
+    }
+
     return json({ ok: false, error: 'API route not found.' }, 404);
   }
 }
@@ -3502,7 +4261,7 @@ function applySecurityHeaders(response: Response, request: Request): Response {
   if (contentType.includes('text/html')) {
     headers.set(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com https://www.googleapis.com https://accounts.google.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://*.firebaseapp.com; frame-ancestors 'none'"
     );
   }
   return new Response(response.body, {

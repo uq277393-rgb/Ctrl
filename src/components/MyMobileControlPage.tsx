@@ -26,6 +26,8 @@ import {
   Search,
   Terminal,
   Download,
+  MessageSquare,
+  Power,
 } from 'lucide-react';
 import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
 import type {
@@ -33,6 +35,7 @@ import type {
   MembershipTier,
   MobileRemoteCommandType,
   PairedDeviceRecord,
+  SyncedAppChannel,
 } from '../types';
 
 interface MyMobileControlPageProps {
@@ -42,6 +45,7 @@ interface MyMobileControlPageProps {
   getAuthHeaders: () => Promise<Record<string, string>>;
   onAuditEvent?: (action: string, detail: string) => void;
   onUpgradeClick?: () => void;
+  onOpenChatSync?: (appFilter?: SyncedAppChannel | 'all') => void;
 }
 
 export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
@@ -51,6 +55,7 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   getAuthHeaders,
   onAuditEvent,
   onUpgradeClick,
+  onOpenChatSync,
 }) => {
   const [devices, setDevices] = useState<PairedDeviceRecord[]>([]);
   const [securityEvents, setSecurityEvents] = useState<DeviceSecurityEvent[]>(
@@ -62,6 +67,7 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   // Pairing Generator State
   const [pairLabel, setPairLabel] = useState('My Mobile Phone');
   const [pairMinutes, setPairMinutes] = useState(30);
+  const [pairAgreementChecked, setPairAgreementChecked] = useState(false);
   const [creatingPair, setCreatingPair] = useState(false);
   const [latestPair, setLatestPair] = useState<{
     url: string;
@@ -100,6 +106,8 @@ async function start() {
       token: TOKEN,
       pin: PIN,
       consent: true,
+      permissionConsent: true,
+      userAgreementAccepted: true,
       deviceName: os.hostname(),
       ownerName: os.userInfo().username || 'Background Agent',
       kind: 'Server',
@@ -177,6 +185,10 @@ start();
 
   const handleGeneratePairLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pairAgreementChecked) {
+      setError('Please tick the User Agreement & Owner Authorization checkbox first.');
+      return;
+    }
     setCreatingPair(true);
     setError('');
     try {
@@ -188,8 +200,9 @@ start();
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          label: pairLabel.trim() || 'My Mobile Robot',
+          label: pairLabel.trim() || 'My Mobile Phone',
           expiresInMinutes: pairMinutes,
+          agreementAccepted: true,
         }),
       });
       const data = await readApiJson<{
@@ -304,11 +317,14 @@ start();
       );
       const data = await readApiJson<Record<string, unknown>>(res);
       if (res.ok && data.ok) {
-        onAuditEvent?.('Revoked paired mobile robot', device.deviceName);
+        setError('');
+        onAuditEvent?.('Disconnected paired device', device.deviceName);
         void loadMyDevices();
+      } else {
+        setError(String(data.error || 'Could not disconnect this device.'));
       }
     } catch {
-      // Ignore
+      setError('Unable to reach CTRL server to disconnect device.');
     }
   };
 
@@ -333,10 +349,20 @@ start();
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <span className="rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs font-mono text-[#00E5FF] tabular-nums">
               Slots: {devices.length}/{maxSlots}
             </span>
+            {onOpenChatSync && (
+              <button
+                type="button"
+                onClick={() => onOpenChatSync('whatsapp')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>WhatsApp &amp; Chat Sync</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void loadMyDevices()}
@@ -438,20 +464,37 @@ start();
           <div className="sm:col-span-3">
             <button
               type="submit"
-              disabled={creatingPair}
-              className="w-full rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2 text-xs sm:text-sm font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              disabled={creatingPair || !pairAgreementChecked}
+              className="w-full rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-4 py-2 text-xs sm:text-sm font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
             >
               {creatingPair ? 'Generating...' : 'Generate Link & PIN'}
             </button>
           </div>
+
+          <label className="sm:col-span-12 flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pairAgreementChecked}
+              onChange={(e) => {
+                setPairAgreementChecked(e.target.checked);
+                if (error) setError('');
+              }}
+              className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+            />
+            <span>
+              <strong className="text-white">User Agreement &amp; Owner Authorization (Required):</strong>{' '}
+              I confirm this pairing link is strictly for my own authorized
+              device and I accept the CTRL Terms of Service and Privacy Policy.
+            </span>
+          </label>
         </form>
 
         {latestPair && (
           <div className="rounded-xl border border-[#00E5FF]/40 bg-[#050B14] p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <p className="text-xs text-slate-300">
-                Open this link on your mobile phone, install/open CTRL, and
-                enter the secret 6-digit PIN below:
+                Open this link on your mobile phone and enter the 6-digit
+                verification PIN below:
               </p>
               <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 shrink-0">
                 <span className="text-[11px] text-emerald-300 font-medium">
@@ -732,8 +775,8 @@ start();
                         onClick={() => void handleRevokeDevice(dev)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Revoke</span>
+                        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Disconnect</span>
                       </button>
                     </div>
                   </div>
@@ -827,13 +870,25 @@ start();
                   {/* Mobile Installed Apps Launcher Grid */}
                   <div className="rounded-xl border border-white/8 bg-[#07101F] p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                      <h5 className="text-xs font-semibold text-white flex items-center gap-1.5">
-                        <AppWindow className="h-4 w-4 text-[#00E5FF]" />
-                        <span>
-                          Phone Apps List ({dev.apps?.length || 0}) — Click to
-                          Open on Mobile
-                        </span>
-                      </h5>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h5 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                          <AppWindow className="h-4 w-4 text-[#00E5FF]" />
+                          <span>
+                            Phone Apps List ({dev.apps?.length || 0}) — Click to
+                            Open on Mobile
+                          </span>
+                        </h5>
+                        {onOpenChatSync && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenChatSync('all')}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            <span>Sync Chats</span>
+                          </button>
+                        )}
+                      </div>
 
                       <div className="relative w-full sm:w-52">
                         <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />

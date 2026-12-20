@@ -28,6 +28,7 @@ import {
   auth,
   googleProvider,
   ADMIN_EMAIL,
+  FIREBASE_PROJECT_ID,
   isAdminUser,
   syncUserProfileToFirestore,
   loadWorkspaceFromFirestore,
@@ -344,6 +345,7 @@ export default function App() {
   const [mailRefreshNonce, setMailRefreshNonce] = useState(0);
   const [scheduleRefreshNonce, setScheduleRefreshNonce] = useState(0);
   const [deviceRefreshNonce, setDeviceRefreshNonce] = useState(0);
+  const [chatRefreshNonce, setChatRefreshNonce] = useState(0);
   const [operatorToken, setOperatorToken] = useState<string>('');
   const operatorTokenRef = useRef<string>('');
   operatorTokenRef.current = operatorToken;
@@ -497,6 +499,17 @@ export default function App() {
         const msg = err instanceof Error ? err.message : String(err || '');
         if (msg) {
           setGoogleAuthError(msg);
+          if (msg.includes('unauthorized-domain')) {
+            const host =
+              typeof window !== 'undefined'
+                ? window.location.hostname
+                : 'this domain';
+            setAlertMessage(
+              `Firebase Auth: Add "${host}" under Authentication → Settings → Authorized domains in Firebase project "${FIREBASE_PROJECT_ID}".`
+            );
+          } else {
+            setAlertMessage(msg);
+          }
         }
       });
     return () => {
@@ -2068,6 +2081,23 @@ export default function App() {
           } else if (msg.type === 'device:updated') {
             setDeviceRefreshNonce((n) => n + 1);
           } else if (
+            msg.type === 'chat:message' &&
+            msg.message &&
+            typeof msg.message === 'object'
+          ) {
+            setChatRefreshNonce((n) => n + 1);
+            const chatMsg = msg.message as {
+              direction?: string;
+              senderName?: string;
+              text?: string;
+            };
+            if (chatMsg.direction === 'inbound') {
+              const sender = chatMsg.senderName || 'Synced App';
+              const preview = (chatMsg.text || '').slice(0, 80);
+              setAlertMessage(`New message from ${sender}: "${preview}"`);
+              appendAuditLog('Core', `Chat Sync inbound from ${sender}`, preview);
+            }
+          } else if (
             msg.type === 'mail:received' &&
             msg.message &&
             typeof msg.message === 'object'
@@ -2265,7 +2295,7 @@ export default function App() {
             const msg = err instanceof Error ? err.message : String(err || '');
             if (msg.includes('unauthorized-domain')) {
               setAlertMessage(
-                `Authorize domain "${window.location.hostname}" in Firebase Authentication → Authorized domains to complete Google sign-in.`
+                `Firebase Auth: Add "${window.location.hostname}" under Authentication → Settings → Authorized domains in Firebase project "${FIREBASE_PROJECT_ID}".`
               );
             } else {
               setAlertMessage(msg || 'Google sign-in was cancelled or blocked.');
@@ -2598,6 +2628,7 @@ export default function App() {
                   }
                   isGoogleSignedIn={Boolean(firebaseUser)}
                   deviceRefreshNonce={deviceRefreshNonce}
+                  chatRefreshNonce={chatRefreshNonce}
                   adminEmail={firebaseUser?.email || ADMIN_EMAIL}
                   sessionKey={sessionKey}
                   operatorName={

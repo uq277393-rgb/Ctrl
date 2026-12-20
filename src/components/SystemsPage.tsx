@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Smartphone,
+  MessageSquare,
   Cpu,
   Wrench,
   Code2,
@@ -12,9 +13,11 @@ import type {
   InAppViewerTarget,
   ManagedDevice,
   MembershipTier,
+  SyncedAppChannel,
   SystemConnector,
 } from '../types';
 import { MyMobileControlPage } from './MyMobileControlPage';
+import { DeviceChatSyncPage } from './DeviceChatSyncPage';
 import { SystemControlPage } from './SystemControlPage';
 import { ToolsPage } from './ToolsPage';
 import { DeveloperHubPage } from './DeveloperHubPage';
@@ -24,6 +27,7 @@ import { MembershipLockGate } from './MembershipLockGate';
 
 type SystemsTab =
   | 'mobile-robot'
+  | 'chat-sync'
   | 'devices'
   | 'gateway'
   | 'team'
@@ -49,6 +53,7 @@ interface SystemsPageProps {
   localMobileOnlyMode: boolean;
   isGoogleSignedIn: boolean;
   deviceRefreshNonce: number;
+  chatRefreshNonce?: number;
   adminEmail: string;
   sessionKey: string;
   operatorName: string;
@@ -75,6 +80,7 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
   localMobileOnlyMode,
   isGoogleSignedIn,
   deviceRefreshNonce,
+  chatRefreshNonce = 0,
   adminEmail,
   sessionKey,
   operatorName,
@@ -88,6 +94,7 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
   initialTab = 'mobile-robot',
 }) => {
   const [tab, setTab] = useState<SystemsTab>(initialTab);
+  const [chatAppSeed, setChatAppSeed] = useState<SyncedAppChannel | 'all'>('all');
   const proLocked = localMobileOnlyMode && !isAdmin && tier === 'local';
 
   return (
@@ -124,6 +131,22 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
         >
           <Smartphone className="h-4 w-4" aria-hidden="true" />
           <span>My Mobile Robot</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setChatAppSeed('all');
+            setTab('chat-sync');
+          }}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            tab === 'chat-sync'
+              ? 'bg-emerald-500/15 text-emerald-300'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <MessageSquare className="h-4 w-4" aria-hidden="true" />
+          <span>App &amp; Chat Sync</span>
         </button>
 
         <button
@@ -203,6 +226,20 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
           getAuthHeaders={getAuthHeaders}
           onAuditEvent={onAuditEvent}
           onUpgradeClick={onNavigateMembership}
+          onOpenChatSync={(appKey) => {
+            setChatAppSeed(appKey || 'all');
+            setTab('chat-sync');
+          }}
+        />
+      ) : tab === 'chat-sync' ? (
+        <DeviceChatSyncPage
+          key={chatAppSeed}
+          deviceRefreshNonce={deviceRefreshNonce}
+          chatRefreshNonce={chatRefreshNonce}
+          getAuthHeaders={getAuthHeaders}
+          onAuditEvent={onAuditEvent}
+          onGoToMobilePairing={() => setTab('mobile-robot')}
+          initialAppFilter={chatAppSeed}
         />
       ) : tab === 'devices' ? (
         <SystemControlPage
