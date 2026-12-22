@@ -28,8 +28,10 @@ import {
   Download,
   MessageSquare,
   Power,
+  WifiOff,
 } from 'lucide-react';
 import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
+import { ConsentCheckbox } from './ConsentCheckbox';
 import type {
   DeviceSecurityEvent,
   MembershipTier,
@@ -48,6 +50,40 @@ interface MyMobileControlPageProps {
   onOpenChatSync?: (appFilter?: SyncedAppChannel | 'all') => void;
 }
 
+const OFFLINE_DEVICES_KEY = 'ctrl_cached_paired_devices';
+const OFFLINE_CMD_QUEUE_KEY = 'ctrl_offline_cmd_queue';
+
+interface QueuedDeviceCommand {
+  id: string;
+  deviceId: string;
+  type: MobileRemoteCommandType;
+  payload: string;
+  title: string;
+  createdAt: string;
+}
+
+function readCachedDevices(): PairedDeviceRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_DEVICES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readOfflineQueue(): QueuedDeviceCommand[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_CMD_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   tier,
   isGoogleSignedIn,
@@ -57,12 +93,18 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   onUpgradeClick,
   onOpenChatSync,
 }) => {
-  const [devices, setDevices] = useState<PairedDeviceRecord[]>([]);
+  const [devices, setDevices] = useState<PairedDeviceRecord[]>(readCachedDevices);
   const [securityEvents, setSecurityEvents] = useState<DeviceSecurityEvent[]>(
     []
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [isBrowserOnline, setIsBrowserOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineQueue, setOfflineQueue] =
+    useState<QueuedDeviceCommand[]>(readOfflineQueue);
+  const [flushingQueue, setFlushingQueue] = useState(false);
 
   // Pairing Generator State
   const [pairLabel, setPairLabel] = useState('My Mobile Phone');
@@ -150,7 +192,21 @@ start();
 
   const maxSlots = tier === 'admin' ? 50 : tier === 'member' ? 10 : 2;
 
+  const saveOfflineQueue = useCallback((next: QueuedDeviceCommand[]) => {
+    setOfflineQueue(next);
+    try {
+      window.localStorage.setItem(OFFLINE_CMD_QUEUE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
   const loadMyDevices = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsBrowserOnline(false);
+      setLoading(false);
+      return;
+    }
     try {
       const headers = await getAuthHeaders();
       const res = await apiFetch('/api/my-devices', { headers });
@@ -159,26 +215,115 @@ start();
         securityEvents?: DeviceSecurityEvent[];
       }>(res);
       if (res.ok && data.ok) {
-        setDevices(data.devices || []);
+        const nextDevices = data.devices || [];
+        setDevices(nextDevices);
+        try {
+          window.localStorage.setItem(
+            OFFLINE_DEVICES_KEY,
+            JSON.stringify(nextDevices)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
         setSecurityEvents(data.securityEvents || []);
         setError('');
       } else {
         setError(data.error || 'Could not load your paired devices.');
       }
     } catch {
-      setError('Unable to reach CTRL server. Check your internet connection or Worker deployment.');
+      const cached = readCachedDevices();
+      if (cached.length > 0) {
+        setDevices(cached);
+        setError('');
+      } else {
+        setError(
+          'Unable to reach CTRL server. Check your internet connection or Worker deployment.'
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [getAuthHeaders]);
 
+  const flushOfflineQueue = useCallback(async () => {
+    const queue = readOfflineQueue();
+    if (queue.length === 0 || flushingQueue) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    setFlushingQueue(true);
+    try {
+      const headers = await getAuthHeaders();
+      const remaining: QueuedDeviceCommand[] = [];
+      let sentCount = 0;
+      for (const item of queue) {
+        try {
+          const res = await apiFetch(
+            `/api/my-devices/${encodeURIComponent(item.deviceId)}/command`,
+            {
+              method: 'POST',
+              headers: {
+                ...headers,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                type: item.type,
+                title: item.title,
+                payload: item.payload,
+              }),
+            }
+          );
+          if (res.ok) {
+            sentCount += 1;
+            setCmdFeedback((p) => ({
+              ...p,
+              [item.deviceId]: `Synced queued command: ${item.title}`,
+            }));
+          } else {
+            remaining.push(item);
+          }
+        } catch {
+          remaining.push(item);
+        }
+      }
+      saveOfflineQueue(remaining);
+      if (sentCount > 0) {
+        onAuditEvent?.(
+          'Synced offline device commands',
+          `${sentCount} queued command(s) delivered`
+        );
+        void loadMyDevices();
+      }
+    } finally {
+      setFlushingQueue(false);
+    }
+  }, [flushingQueue, getAuthHeaders, loadMyDevices, onAuditEvent, saveOfflineQueue]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsBrowserOnline(true);
+      void loadMyDevices();
+      void flushOfflineQueue();
+    };
+    const onOffline = () => {
+      setIsBrowserOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [loadMyDevices, flushOfflineQueue]);
+
   useEffect(() => {
     void loadMyDevices();
-  }, [loadMyDevices, deviceRefreshNonce]);
+    void flushOfflineQueue();
+  }, [loadMyDevices, flushOfflineQueue, deviceRefreshNonce]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void loadMyDevices();
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        void loadMyDevices();
+      }
     }, 8000);
     return () => window.clearInterval(timer);
   }, [loadMyDevices]);
@@ -240,6 +385,32 @@ start();
     payload: string,
     title = 'CTRL Mobile Command'
   ) => {
+    const enqueueOffline = () => {
+      const queued: QueuedDeviceCommand = {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        deviceId,
+        type,
+        payload,
+        title,
+        createdAt: new Date().toISOString(),
+      };
+      const nextQueue = [...readOfflineQueue(), queued].slice(-50);
+      saveOfflineQueue(nextQueue);
+      setCmdFeedback((p) => ({
+        ...p,
+        [deviceId]: `Queued offline (${nextQueue.length}) — will send automatically when online.`,
+      }));
+      if (type !== 'launch-app') {
+        setCmdInput((p) => ({ ...p, [deviceId]: '' }));
+      }
+      onAuditEvent?.(`Queued offline command (${type})`, title);
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      enqueueOffline();
+      return;
+    }
+
     try {
       const headers = await getAuthHeaders();
       const res = await apiFetch(
@@ -257,7 +428,7 @@ start();
       if (!res.ok || !data.ok) {
         setCmdFeedback((p) => ({
           ...p,
-          [deviceId]: data.error || 'Command blocked or failed.',
+          [deviceId]: String(data.error || 'Command blocked or failed.'),
         }));
       } else {
         setCmdFeedback((p) => ({
@@ -271,10 +442,7 @@ start();
         void loadMyDevices();
       }
     } catch {
-      setCmdFeedback((p) => ({
-        ...p,
-        [deviceId]: 'Network error sending command.',
-      }));
+      enqueueOffline();
     }
   };
 
@@ -353,6 +521,23 @@ start();
             <span className="rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs font-mono text-[#00E5FF] tabular-nums">
               Slots: {devices.length}/{maxSlots}
             </span>
+            {offlineQueue.length > 0 && (
+              <button
+                type="button"
+                disabled={!isBrowserOnline || flushingQueue}
+                onClick={() => void flushOfflineQueue()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${flushingQueue ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {flushingQueue
+                    ? 'Syncing...'
+                    : `Sync Queue (${offlineQueue.length})`}
+                </span>
+              </button>
+            )}
             {onOpenChatSync && (
               <button
                 type="button"
@@ -375,6 +560,18 @@ start();
             </button>
           </div>
         </div>
+
+        {!isBrowserOnline && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-amber-100">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+            <span>
+              <strong>Offline Mode Active:</strong> Showing your saved connected
+              devices. Any commands you tap now are queued offline (
+              {offlineQueue.length}) and will send automatically when internet
+              returns.
+            </span>
+          </div>
+        )}
 
         {!isGoogleSignedIn && (
           <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
@@ -471,22 +668,18 @@ start();
             </button>
           </div>
 
-          <label className="sm:col-span-12 flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
+          <div className="sm:col-span-12">
+            <ConsentCheckbox
+              id="my-pair-agreement-check"
               checked={pairAgreementChecked}
-              onChange={(e) => {
-                setPairAgreementChecked(e.target.checked);
+              onChange={(next) => {
+                setPairAgreementChecked(next);
                 if (error) setError('');
               }}
-              className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
+              title="User Agreement & Owner Authorization (Required):"
+              description="I confirm this pairing link is strictly for my own authorized device and I accept the CTRL Terms of Service and Privacy Policy."
             />
-            <span>
-              <strong className="text-white">User Agreement &amp; Owner Authorization (Required):</strong>{' '}
-              I confirm this pairing link is strictly for my own authorized
-              device and I accept the CTRL Terms of Service and Privacy Policy.
-            </span>
-          </label>
+          </div>
         </form>
 
         {latestPair && (

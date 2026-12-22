@@ -16,6 +16,7 @@ import {
   Info,
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
+import { ConsentCheckbox } from './ConsentCheckbox';
 
 export type PublicPageView = 'home' | 'about' | 'privacy' | 'terms';
 
@@ -385,55 +386,61 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </p>
               </div>
 
-              <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#07101F]/80 p-3.5">
-                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={permissionChecked}
-                    onChange={(e) => {
-                      setPermissionChecked(e.target.checked);
-                      if (consentError) setConsentError('');
-                    }}
-                    className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-                  />
-                  <span>
-                    <strong className="text-white">User Permission (Required):</strong>{' '}
-                    I confirm I will only connect devices, servers, and services
-                    that I personally own or have explicit authorization to manage.
-                  </span>
-                </label>
+              <div className="space-y-2.5">
+                <ConsentCheckbox
+                  id="login-permission-check"
+                  checked={permissionChecked}
+                  onChange={(next) => {
+                    setPermissionChecked(next);
+                    if (consentError) setConsentError('');
+                  }}
+                  title="User Permission (Required):"
+                  description={
+                    <>
+                      I confirm I will only connect devices, servers, and services
+                      that I personally own or have explicit authorization to manage.
+                    </>
+                  }
+                />
 
-                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={agreementChecked}
-                    onChange={(e) => {
-                      setAgreementChecked(e.target.checked);
-                      if (consentError) setConsentError('');
-                    }}
-                    className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-                  />
-                  <span>
-                    <strong className="text-white">User Agreement (Required):</strong>{' '}
-                    I have read and agree to the{' '}
-                    <button
-                      type="button"
-                      onClick={() => navigatePublicView('terms')}
-                      className="text-[#00E5FF] hover:underline cursor-pointer"
-                    >
-                      Terms of Service
-                    </button>{' '}
-                    and{' '}
-                    <button
-                      type="button"
-                      onClick={() => navigatePublicView('privacy')}
-                      className="text-[#00E5FF] hover:underline cursor-pointer"
-                    >
-                      Privacy Policy
-                    </button>
-                    .
-                  </span>
-                </label>
+                <ConsentCheckbox
+                  id="login-agreement-check"
+                  checked={agreementChecked}
+                  onChange={(next) => {
+                    setAgreementChecked(next);
+                    if (consentError) setConsentError('');
+                  }}
+                  title="User Agreement (Required):"
+                  description={
+                    <>
+                      I have read and agree to the{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          navigatePublicView('terms');
+                        }}
+                        className="text-[#00E5FF] hover:underline cursor-pointer"
+                      >
+                        Terms of Service
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          navigatePublicView('privacy');
+                        }}
+                        className="text-[#00E5FF] hover:underline cursor-pointer"
+                      >
+                        Privacy Policy
+                      </button>
+                      .
+                    </>
+                  }
+                />
 
                 {consentError && (
                   <p className="text-[11px] text-rose-300 pt-0.5" role="alert">

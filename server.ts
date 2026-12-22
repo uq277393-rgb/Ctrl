@@ -2026,7 +2026,7 @@ async function startServer() {
       });
       return;
     }
-    if (req.body?.agreementAccepted !== true) {
+    if (req.body?.agreementAccepted !== true && req.body?.agreementAccepted !== 'true' && req.body?.agreementAccepted !== 1) {
       res.status(400).json({
         ok: false,
         error: 'Please accept the User Agreement and Owner Authorization checkbox before generating a pairing link.',
@@ -2392,16 +2392,22 @@ async function startServer() {
   app.get('/api/invites/:token', handleCheckPairInvite);
   app.get('/api/pair/:token', handleCheckPairInvite);
 
+  const isConsentTrue = (v: unknown): boolean => v === true || v === 'true' || v === 1;
+
   const handleCompletePair = (req: Request, res: Response) => {
     const rawToken = cleanString(req.body?.token, 128);
-    const consent = req.body?.consent === true;
-    const permissionConsent = req.body?.permissionConsent === true;
-    const userAgreementAccepted = req.body?.userAgreementAccepted === true;
+    const hasSplitFields =
+      req.body?.permissionConsent !== undefined ||
+      req.body?.userAgreementAccepted !== undefined;
+    const bothSplitAccepted =
+      isConsentTrue(req.body?.permissionConsent) &&
+      isConsentTrue(req.body?.userAgreementAccepted);
+    const legacyAccepted = !hasSplitFields && isConsentTrue(req.body?.consent);
 
-    if (!consent || !permissionConsent || !userAgreementAccepted) {
+    if (!bothSplitAccepted && !legacyAccepted) {
       res.status(400).json({
         ok: false,
-        error: 'Both User Device Permission and User Agreement checkboxes must be accepted to pair this device.',
+        error: 'Please tick both the User Device Permission and User Agreement checkboxes to pair this device.',
       });
       return;
     }
@@ -4780,7 +4786,10 @@ async function startServer() {
       res.status(403).json({ ok: false, error: 'Account is suspended.' });
       return;
     }
-    if (req.body?.permissionAccepted !== true || req.body?.agreementAccepted !== true) {
+    if (
+      !isConsentTrue(req.body?.permissionAccepted) ||
+      !isConsentTrue(req.body?.agreementAccepted)
+    ) {
       res.status(400).json({
         ok: false,
         error: 'Both User Permission and User Agreement checkboxes are required.',
@@ -5147,7 +5156,7 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'Device not registered or revoked.' });
       return;
     }
-    if (req.body?.userConsent !== true) {
+    if (!isConsentTrue(req.body?.userConsent)) {
       res.status(400).json({
         ok: false,
         error: 'User permission checkbox is required before syncing a message.',

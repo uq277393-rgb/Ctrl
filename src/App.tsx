@@ -23,6 +23,7 @@ import {
   LogOut,
   ArrowLeft,
   BookOpen,
+  Palette,
 } from 'lucide-react';
 import {
   auth,
@@ -92,6 +93,12 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { HelpCenterPage } from './components/HelpCenterPage';
 import { AppUpdateModal } from './components/AppUpdateModal';
+import { ProfileSettingsModal } from './components/ProfileSettingsModal';
+import {
+  DEFAULT_WALLPAPER_CONFIG,
+  resolveWallpaperVisual,
+  type UserWallpaperConfig,
+} from './data/stockWallpapers';
 import { useAppUpdate } from './hooks/useAppUpdate';
 
 const PRO_LOCKED_SECTIONS: NavSection[] = [
@@ -230,6 +237,19 @@ function createId(): string {
 
 export default function App() {
   const [userName, setUserName] = useLocalStorage<string>('ctrl_user_name', '');
+  const [avatarUrl, setAvatarUrl] = useLocalStorage<string | null>(
+    'ctrl_profile_avatar_v1',
+    null
+  );
+  const [wallpaperConfig, setWallpaperConfig] = useLocalStorage<UserWallpaperConfig>(
+    'ctrl_profile_wallpaper_v1',
+    DEFAULT_WALLPAPER_CONFIG
+  );
+  const activeWallpaper = useMemo(
+    () => resolveWallpaperVisual(wallpaperConfig),
+    [wallpaperConfig]
+  );
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [tasks, setTasks] = useLocalStorage<TaskItem[]>('ctrl_tasks', []);
   const [notes, setNotes] = useLocalStorage<QuickNote[]>('ctrl_notes', []);
   const [projects, setProjects] = useLocalStorage<ProjectItem[]>(
@@ -2270,24 +2290,54 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#050B14] text-slate-100 flex flex-col">
-      {/* Subtle Ambient Background Mesh */}
+    <div className="min-h-screen bg-[#050B14] text-slate-100 flex flex-col relative">
+      {/* Live User Wallpaper / Ambient Background Layer */}
       <div
-        className="pointer-events-none fixed inset-0 overflow-hidden"
+        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
         aria-hidden="true"
+        style={
+          activeWallpaper.gradientCss
+            ? { background: activeWallpaper.gradientCss }
+            : undefined
+        }
       >
-        <div className="absolute -top-40 left-1/4 h-[420px] w-[420px] rounded-full bg-[#00E5FF]/[0.05] blur-[140px]" />
-        <div className="absolute top-1/3 -right-24 h-[460px] w-[460px] rounded-full bg-[#7B61FF]/[0.06] blur-[160px]" />
+        {activeWallpaper.imageUrl ? (
+          <>
+            <img
+              src={activeWallpaper.imageUrl}
+              alt=""
+              className={`h-full w-full object-cover transition-all duration-500 ${
+                wallpaperConfig.blurEnabled ? 'blur-sm scale-105' : ''
+              }`}
+            />
+            <div
+              className="absolute inset-0 bg-[#050B14] transition-opacity duration-300"
+              style={{ opacity: wallpaperConfig.dimOpacity / 100 }}
+            />
+          </>
+        ) : activeWallpaper.gradientCss ? (
+          <div
+            className="absolute inset-0 bg-[#050B14] transition-opacity duration-300"
+            style={{ opacity: Math.max(0.1, (wallpaperConfig.dimOpacity - 30) / 100) }}
+          />
+        ) : (
+          <>
+            <div className="absolute -top-40 left-1/4 h-[420px] w-[420px] rounded-full bg-[#00E5FF]/[0.05] blur-[140px]" />
+            <div className="absolute top-1/3 -right-24 h-[460px] w-[460px] rounded-full bg-[#7B61FF]/[0.06] blur-[160px]" />
+          </>
+        )}
       </div>
 
       {/* Top Bar */}
       <TopBar
         userName={userName || firebaseUser?.displayName || 'Operator'}
         userEmail={firebaseUser?.email || null}
+        avatarUrl={avatarUrl}
         isAdmin={isAdmin}
         searchCandidates={searchCandidates}
         onCommandSearch={handleCommandSearch}
         onSelectSearchCandidate={handleSelectSearchCandidate}
+        onOpenProfileSettings={() => setProfileModalOpen(true)}
         onGoogleLogin={async () => {
           try {
             await handleGoogleLogin();
@@ -2407,26 +2457,49 @@ export default function App() {
             </nav>
 
             <div className="ctrl-glass rounded-2xl p-4 space-y-3">
-              <div>
-                <p className="text-xs text-slate-400">
-                  {isAdmin
-                    ? 'Verified Admin'
-                    : effectiveTier === 'member'
-                      ? 'Pro Member'
-                      : 'Local Free Tier'}
-                </p>
-                <p className="mt-0.5 text-sm font-semibold text-white truncate">
-                  {userName || firebaseUser?.displayName || 'Operator'}
-                </p>
-                {firebaseUser?.email && (
-                  <p className="mt-0.5 text-xs text-[#00E5FF] font-mono truncate">
-                    {firebaseUser.email}
-                  </p>
+              <div className="flex items-start gap-2.5">
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={userName || 'Profile'}
+                    className="h-10 w-10 shrink-0 rounded-xl object-cover border border-[#00E5FF]/35"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#00E5FF]/20 to-[#7B61FF]/25 border border-white/10 text-[#00E5FF] font-semibold text-sm">
+                    {(userName || firebaseUser?.displayName || 'O')
+                      .slice(0, 1)
+                      .toUpperCase()}
+                  </div>
                 )}
-                <p className="mt-1 text-xs text-slate-400 tabular-nums">
-                  {projects.length} projects · {accounts.length} accounts
-                </p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] text-slate-400">
+                    {isAdmin
+                      ? 'Verified Admin'
+                      : effectiveTier === 'member'
+                        ? 'Pro Member'
+                        : 'Local Free Tier'}
+                  </p>
+                  <p className="text-sm font-semibold text-white truncate">
+                    {userName || firebaseUser?.displayName || 'Operator'}
+                  </p>
+                  {firebaseUser?.email && (
+                    <p className="text-[11px] text-[#00E5FF] font-mono truncate">
+                      {firebaseUser.email}
+                    </p>
+                  )}
+                </div>
               </div>
+              <p className="text-xs text-slate-400 tabular-nums">
+                {projects.length} projects · {accounts.length} accounts
+              </p>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 px-3 py-2 text-xs font-medium text-[#00E5FF] transition-colors hover:bg-[#00E5FF]/20 cursor-pointer whitespace-nowrap"
+              >
+                <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Profile &amp; Wallpaper</span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -2778,6 +2851,31 @@ export default function App() {
         isApplying={isApplyingUpdate}
         onUpdate={() => void applyUpdate()}
         onSkip={skipUpdate}
+      />
+
+      {/* Profile & Wallpaper Studio */}
+      <ProfileSettingsModal
+        open={profileModalOpen}
+        displayName={userName || firebaseUser?.displayName || 'Operator'}
+        userEmail={firebaseUser?.email || null}
+        avatarUrl={avatarUrl}
+        wallpaper={wallpaperConfig}
+        onClose={() => setProfileModalOpen(false)}
+        onSaveDisplayName={(next) => {
+          setUserName(next);
+          appendAuditLog('Core', 'Updated profile display name', next);
+        }}
+        onSaveAvatarUrl={(nextUrl) => {
+          setAvatarUrl(nextUrl);
+          appendAuditLog(
+            'Core',
+            nextUrl ? 'Updated profile photo' : 'Removed profile photo',
+            'Profile Studio'
+          );
+        }}
+        onSaveWallpaper={(nextWp) => {
+          setWallpaperConfig(nextWp);
+        }}
       />
 
       {/* Offline Resilience Banner */}

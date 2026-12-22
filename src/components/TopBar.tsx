@@ -8,6 +8,7 @@ import {
   Brain,
   ExternalLink,
   ArrowRight,
+  Palette,
 } from 'lucide-react';
 import type { NavSection } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -34,11 +35,13 @@ export interface TopSearchCandidate {
 interface TopBarProps {
   userName: string;
   userEmail: string | null;
+  avatarUrl: string | null;
   isAdmin: boolean;
   searchCandidates: TopSearchCandidate[];
   onCommandSearch: (query: string) => void;
   onSelectSearchCandidate: (candidate: TopSearchCandidate) => void;
   onGoogleLogin: () => Promise<void>;
+  onOpenProfileSettings: () => void;
   onLogout: () => void;
   onLogoClick: () => void;
 }
@@ -46,11 +49,13 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   userName,
   userEmail,
+  avatarUrl,
   isAdmin,
   searchCandidates,
   onCommandSearch,
   onSelectSearchCandidate,
   onGoogleLogin,
+  onOpenProfileSettings,
   onLogout,
   onLogoClick,
 }) => {
@@ -257,8 +262,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="User profile and logout"
             className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#0A1322]/80 px-2.5 sm:px-3 py-2 text-sm text-slate-200 transition-colors hover:border-[#00E5FF]/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#7B61FF]/20 text-[#00E5FF]">
-              <User className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-lg bg-[#7B61FF]/20 text-[#00E5FF]">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={userName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <User className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </span>
             <span className="hidden sm:inline max-w-[120px] truncate font-medium">
               {userName}
@@ -270,19 +283,45 @@ export const TopBar: React.FC<TopBarProps> = ({
               role="menu"
               className="ctrl-glass absolute right-0 mt-2 w-64 rounded-xl p-2 shadow-2xl"
             >
-              <div className="px-3 py-2 border-b border-white/8 mb-1 space-y-0.5">
-                <p className="text-xs text-slate-400">
-                  {isAdmin ? 'Verified Admin' : 'Signed in as'}
-                </p>
-                <p className="text-sm font-semibold text-white truncate">
-                  {userName}
-                </p>
-                {userEmail && (
-                  <p className="text-xs text-[#00E5FF] truncate font-mono">
-                    {userEmail}
+              <div className="px-3 py-2 border-b border-white/8 mb-1 flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#7B61FF]/20 border border-white/10 text-[#00E5FF]">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={userName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <User className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-[11px] text-slate-400">
+                    {isAdmin ? 'Verified Admin' : 'Signed in as'}
                   </p>
-                )}
+                  <p className="text-sm font-semibold text-white truncate">
+                    {userName}
+                  </p>
+                  {userEmail && (
+                    <p className="text-[11px] text-[#00E5FF] truncate font-mono">
+                      {userEmail}
+                    </p>
+                  )}
+                </div>
               </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenProfileSettings();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-100 transition-colors hover:bg-white/8 hover:text-[#00E5FF] cursor-pointer whitespace-nowrap"
+              >
+                <Palette className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+                <span>Profile &amp; Wallpaper Studio</span>
+              </button>
 
               {!userEmail && (
                 <button

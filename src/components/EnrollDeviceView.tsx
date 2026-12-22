@@ -24,8 +24,11 @@ import {
   Sun,
   MessageSquare,
   Send,
+  WifiOff,
+  Vibrate,
 } from 'lucide-react';
 import { apiFetch, getWebSocketUrl, readApiJson } from '../utils/api';
+import { ConsentCheckbox } from './ConsentCheckbox';
 import type {
   DeviceKind,
   MobileAppCategory,
@@ -180,6 +183,75 @@ function guessDeviceName(kind: DeviceKind): string {
   return `${kind} Device`;
 }
 
+const PAIRED_SESSION_KEY = 'ctrl_paired_device_session';
+const OFFLINE_MSG_QUEUE_KEY = 'ctrl_offline_msg_queue';
+
+interface PersistedDeviceSession {
+  deviceToken: string;
+  deviceName: string;
+  apps: MobileAppEntry[];
+  receivedCommands: IncomingCommand[];
+  lastHeartbeat: string;
+  strictConfirm: boolean;
+  pendingAppsSync?: boolean;
+}
+
+interface QueuedSyncMessage {
+  id: string;
+  app: 'whatsapp' | 'telegram' | 'sms' | 'instagram' | 'email' | 'custom';
+  sender: string;
+  contact: string;
+  text: string;
+  createdAt: string;
+}
+
+function readPersistedSession(): PersistedDeviceSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PAIRED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedDeviceSession;
+    return parsed && typeof parsed.deviceToken === 'string' && parsed.deviceToken
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSession(session: PersistedDeviceSession | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session) {
+      window.localStorage.removeItem(PAIRED_SESSION_KEY);
+    } else {
+      window.localStorage.setItem(PAIRED_SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readOfflineMsgQueue(): QueuedSyncMessage[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_MSG_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineMsgQueue(queue: QueuedSyncMessage[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(OFFLINE_MSG_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   token,
   onExitEnroll,
@@ -200,21 +272,43 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  // Connected Robot Session State (held in memory only)
-  const [deviceToken, setDeviceToken] = useState<string | null>(null);
-  const [connectedName, setConnectedName] = useState('');
-  const [lastHeartbeat, setLastHeartbeat] = useState<string>('');
-  const [isLocked, setIsLocked] = useState(false);
-  const [strictConfirm, setStrictConfirm] = useState(true);
-  const [receivedCommands, setReceivedCommands] = useState<IncomingCommand[]>(
-    []
+  // Connected Robot Session State (persisted locally for offline operation)
+  const initialSaved = useRef<PersistedDeviceSession | null>(readPersistedSession());
+  const [deviceToken, setDeviceToken] = useState<string | null>(
+    () => initialSaved.current?.deviceToken || null
   );
+  const [connectedName, setConnectedName] = useState(
+    () => initialSaved.current?.deviceName || ''
+  );
+  const [lastHeartbeat, setLastHeartbeat] = useState<string>(
+    () => initialSaved.current?.lastHeartbeat || ''
+  );
+  const [isLocked, setIsLocked] = useState(false);
+  const [strictConfirm, setStrictConfirm] = useState(
+    () => initialSaved.current?.strictConfirm ?? true
+  );
+  const [receivedCommands, setReceivedCommands] = useState<IncomingCommand[]>(
+    () => initialSaved.current?.receivedCommands || []
+  );
+  const [isDeviceOnline, setIsDeviceOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pendingAppsSync, setPendingAppsSync] = useState<boolean>(
+    () => Boolean(initialSaved.current?.pendingAppsSync)
+  );
+  const [offlineMsgQueue, setOfflineMsgQueue] =
+    useState<QueuedSyncMessage[]>(readOfflineMsgQueue);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewCmdId, setPreviewCmdId] = useState<string | null>(null);
   const [disconnectedMsg, setDisconnectedMsg] = useState('');
 
   // Robot Hardware & App Registry Controls
-  const [apps, setApps] = useState<MobileAppEntry[]>(DEFAULT_MOBILE_APPS);
+  const [apps, setApps] = useState<MobileAppEntry[]>(
+    () =>
+      Array.isArray(initialSaved.current?.apps) && initialSaved.current!.apps.length > 0
+        ? initialSaved.current!.apps
+        : DEFAULT_MOBILE_APPS
+  );
   const [newAppName, setNewAppName] = useState('');
   const [newAppUri, setNewAppUri] = useState('');
   const [newAppCat, setNewAppCat] = useState<MobileAppCategory>('Utility');
@@ -302,7 +396,34 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     };
   }, [stopSiren]);
 
+  // Persist active paired session locally for seamless offline operation
   useEffect(() => {
+    if (!deviceToken) return;
+    writePersistedSession({
+      deviceToken,
+      deviceName: connectedName || deviceName.trim() || 'Paired Device',
+      apps,
+      receivedCommands,
+      lastHeartbeat,
+      strictConfirm,
+      pendingAppsSync,
+    });
+  }, [
+    deviceToken,
+    connectedName,
+    deviceName,
+    apps,
+    receivedCommands,
+    lastHeartbeat,
+    strictConfirm,
+    pendingAppsSync,
+  ]);
+
+  useEffect(() => {
+    if (deviceToken) {
+      setLoadingInvite(false);
+      return;
+    }
     let active = true;
     apiFetch(`/api/pair/${encodeURIComponent(token)}`)
       .then(async (res) => {
@@ -330,7 +451,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, deviceToken]);
 
   const readLiveTelemetry = useCallback(async () => {
     const nav = navigator as ExtendedNav;
@@ -363,6 +484,11 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
   const syncAppsToServer = useCallback(
     async (nextApps: MobileAppEntry[], activeToken: string) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setPendingAppsSync(true);
+        setAppsSyncMsg('Saved offline — will sync apps when online.');
+        return;
+      }
       try {
         const res = await apiFetch('/api/device/apps', {
           method: 'POST',
@@ -374,15 +500,84 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
         });
         const data = await readApiJson<{ ok?: boolean }>(res);
         if (res.ok && data.ok) {
+          setPendingAppsSync(false);
           setAppsSyncMsg(`Synced ${nextApps.length} apps to your dashboard.`);
           window.setTimeout(() => setAppsSyncMsg(''), 2500);
+        } else {
+          setPendingAppsSync(true);
         }
       } catch {
-        // Retry next time
+        setPendingAppsSync(true);
+        setAppsSyncMsg('Saved offline — will sync apps when online.');
       }
     },
     []
   );
+
+  const flushOfflineMessages = useCallback(
+    async (activeToken: string) => {
+      const queue = readOfflineMsgQueue();
+      if (queue.length === 0) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const remaining: QueuedSyncMessage[] = [];
+      let syncedCount = 0;
+      for (const msg of queue) {
+        try {
+          const res = await apiFetch('/api/device/messages/sync', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({
+              app: msg.app,
+              sender: msg.sender,
+              contact: msg.contact,
+              text: msg.text,
+              direction: 'inbound',
+              userConsent: true,
+              permissionConsent: true,
+            }),
+          });
+          if (res.ok) {
+            syncedCount += 1;
+          } else {
+            remaining.push(msg);
+          }
+        } catch {
+          remaining.push(msg);
+        }
+      }
+      writeOfflineMsgQueue(remaining);
+      setOfflineMsgQueue(remaining);
+      if (syncedCount > 0) {
+        setSyncChatStatus(`Synced ${syncedCount} offline queued message(s)!`);
+        window.setTimeout(() => setSyncChatStatus(''), 3000);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsDeviceOnline(true);
+      if (deviceToken) {
+        void flushOfflineMessages(deviceToken);
+        if (pendingAppsSync) {
+          void syncAppsToServer(apps, deviceToken);
+        }
+      }
+    };
+    const onOffline = () => {
+      setIsDeviceOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [deviceToken, pendingAppsSync, apps, flushOfflineMessages, syncAppsToServer]);
 
   const handleApproveEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -612,6 +807,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
             setLastHeartbeat(new Date().toLocaleTimeString());
             applyIncomingCommands(msg.commands);
           } else if (msg.type === 'device-revoked') {
+            writePersistedSession(null);
             setDeviceToken(null);
             setDisconnectedMsg(
               'This mobile robot session was disconnected or revoked.'
@@ -649,6 +845,7 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
 
         if (res.status === 401) {
           if (!cancelled) {
+            writePersistedSession(null);
             setDeviceToken(null);
             setDisconnectedMsg(
               'This mobile robot session was disconnected or revoked.'
@@ -773,6 +970,29 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
       setSyncChatStatus('Please tick the User Permission checkbox before syncing a message.');
       return;
     }
+    const payload: QueuedSyncMessage = {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      app: syncApp,
+      sender: syncSender.trim() || syncContact.trim() || 'Mobile Contact',
+      contact: syncContact.trim(),
+      text: syncText.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    const queueOfflineMsg = () => {
+      const nextQueue = [...readOfflineMsgQueue(), payload].slice(-50);
+      writeOfflineMsgQueue(nextQueue);
+      setOfflineMsgQueue(nextQueue);
+      setSyncText('');
+      setSyncChatStatus(
+        `Queued offline (${nextQueue.length}) — will sync automatically when online!`
+      );
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      queueOfflineMsg();
+      return;
+    }
+
     setSyncBusy(true);
     setSyncChatStatus('');
     try {
@@ -783,12 +1003,13 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
           Authorization: `Bearer ${deviceToken}`,
         },
         body: JSON.stringify({
-          app: syncApp,
-          sender: syncSender.trim() || syncContact.trim() || 'Mobile Contact',
-          contact: syncContact.trim(),
-          text: syncText.trim(),
+          app: payload.app,
+          sender: payload.sender,
+          contact: payload.contact,
+          text: payload.text,
           direction: 'inbound',
           userConsent: true,
+          permissionConsent: true,
         }),
       });
       const data = await readApiJson<{ ok?: boolean }>(res);
@@ -797,10 +1018,10 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
         setSyncChatStatus('Synced live to CTRL App & Chat Sync inbox!');
         window.setTimeout(() => setSyncChatStatus(''), 3000);
       } else {
-        setSyncChatStatus(data.error || 'Could not sync message.');
+        setSyncChatStatus(String(data.error || 'Could not sync message.'));
       }
     } catch {
-      setSyncChatStatus('Network error syncing message.');
+      queueOfflineMsg();
     } finally {
       setSyncBusy(false);
     }
@@ -810,13 +1031,19 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     if (!deviceToken) return;
     stopSiren();
     try {
-      await apiFetch('/api/device/disconnect', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${deviceToken}` },
-      });
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        await apiFetch('/api/device/disconnect', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${deviceToken}` },
+        });
+      }
     } catch {
-      // Ignore
+      // Clear local session even if offline
     }
+    writePersistedSession(null);
+    writeOfflineMsgQueue([]);
+    setOfflineMsgQueue([]);
+    setPendingAppsSync(false);
     setDeviceToken(null);
     setDisconnectedMsg('You have disconnected this mobile robot from CTRL.');
   };
@@ -955,6 +1182,62 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
                   <span>Disconnect</span>
                 </button>
               </div>
+            </div>
+
+            {!isDeviceOnline && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-100">
+                <WifiOff className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold text-amber-200">
+                    Offline Mode Active · Saved apps &amp; local actions ready
+                  </p>
+                  <p className="text-[11px] text-amber-100/90 mt-0.5">
+                    Your device stays paired offline. Any apps you add or chat
+                    messages you send are queued locally (
+                    {offlineMsgQueue.length} queued message
+                    {offlineMsgQueue.length === 1 ? '' : 's'}) and auto-sync
+                    once internet reconnects.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Local Device Controls (Work Offline & Online) */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={startSiren}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 cursor-pointer"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <span>Test Siren</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFlashActive(true);
+                  window.setTimeout(() => setFlashActive(false), 3500);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-amber-400/40 cursor-pointer"
+              >
+                <Zap className="h-3.5 w-3.5 text-amber-300" />
+                <span>Flash Screen</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator.vibrate === 'function') {
+                    navigator.vibrate([220, 80, 220]);
+                    setRobotStatusBanner('Executed local vibration test.');
+                  } else {
+                    setRobotStatusBanner('Vibration is not supported on this device/browser.');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-xs text-slate-200 hover:border-[#7B61FF]/40 cursor-pointer"
+              >
+                <Vibrate className="h-3.5 w-3.5 text-[#7B61FF]" />
+                <span>Vibrate</span>
+              </button>
             </div>
 
             {sirenActive && (
@@ -1205,18 +1488,15 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
                     <span>{syncBusy ? 'Syncing...' : 'Sync'}</span>
                   </button>
                 </div>
-                <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={syncMsgConsent}
-                    onChange={(e) => setSyncMsgConsent(e.target.checked)}
-                    className="mt-0.5 h-3.5 w-3.5 accent-emerald-400 shrink-0"
-                  />
-                  <span>
-                    <strong className="text-white">User Permission (Required):</strong>{' '}
-                    I am manually choosing to send this message to my own CTRL workspace.
-                  </span>
-                </label>
+                <ConsentCheckbox
+                  id="enroll-sync-msg-consent"
+                  checked={syncMsgConsent}
+                  onChange={setSyncMsgConsent}
+                  accent="emerald"
+                  compact
+                  title="User Permission (Required):"
+                  description="I am manually choosing to send this message to my own CTRL workspace."
+                />
                 {syncChatStatus && (
                   <p className="text-[11px] font-mono text-emerald-300">{syncChatStatus}</p>
                 )}
@@ -1461,39 +1741,27 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={permissionChecked}
-                  onChange={(e) => {
-                    setPermissionChecked(e.target.checked);
-                    if (submitError) setSubmitError('');
-                  }}
-                  className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-                />
-                <span>
-                  <strong className="text-white">User Device Permission (Required):</strong>{' '}
-                  I confirm I own or have explicit permission to pair this device
-                  to my CTRL account and manage its user-selected app shortcuts.
-                </span>
-              </label>
+              <ConsentCheckbox
+                id="enroll-permission-check"
+                checked={permissionChecked}
+                onChange={(next) => {
+                  setPermissionChecked(next);
+                  if (submitError) setSubmitError('');
+                }}
+                title="User Device Permission (Required):"
+                description="I confirm I own or have explicit permission to pair this device to my CTRL account and manage its user-selected app shortcuts."
+              />
 
-              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#07101F]/70 p-3 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={agreementChecked}
-                  onChange={(e) => {
-                    setAgreementChecked(e.target.checked);
-                    if (submitError) setSubmitError('');
-                  }}
-                  className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-                />
-                <span>
-                  <strong className="text-white">User Agreement (Required):</strong>{' '}
-                  I agree to the CTRL Terms of Service and Privacy Policy and
-                  understand I can disconnect this device anytime.
-                </span>
-              </label>
+              <ConsentCheckbox
+                id="enroll-agreement-check"
+                checked={agreementChecked}
+                onChange={(next) => {
+                  setAgreementChecked(next);
+                  if (submitError) setSubmitError('');
+                }}
+                title="User Agreement (Required):"
+                description="I agree to the CTRL Terms of Service and Privacy Policy and understand I can disconnect this device anytime."
+              />
             </div>
 
             {submitError && (

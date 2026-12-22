@@ -2606,7 +2606,11 @@ export class CtrlStateDO {
       if (eff.siteConfig.maintenanceMode && !caller.isAdmin) {
         return json({ ok: false, error: eff.siteConfig.maintenanceMessage }, 503);
       }
-      if (body.agreementAccepted !== true) {
+      if (
+        body.agreementAccepted !== true &&
+        body.agreementAccepted !== 'true' &&
+        body.agreementAccepted !== 1
+      ) {
         return json(
           {
             ok: false,
@@ -2823,16 +2827,18 @@ export class CtrlStateDO {
 
     if (method === 'POST' && (path === '/api/enroll' || path === '/api/pair/complete')) {
       const rawToken = cleanString(body.token, 128);
-      if (
-        body.consent !== true ||
-        body.permissionConsent !== true ||
-        body.userAgreementAccepted !== true
-      ) {
+      const isConsentTrue = (v: unknown) => v === true || v === 'true' || v === 1;
+      const hasSplitFields =
+        body.permissionConsent !== undefined || body.userAgreementAccepted !== undefined;
+      const bothSplitAccepted =
+        isConsentTrue(body.permissionConsent) && isConsentTrue(body.userAgreementAccepted);
+      const legacyAccepted = !hasSplitFields && isConsentTrue(body.consent);
+      if (!bothSplitAccepted && !legacyAccepted) {
         return json(
           {
             ok: false,
             error:
-              'Both User Device Permission and User Agreement checkboxes must be accepted to pair this device.',
+              'Please tick both the User Device Permission and User Agreement checkboxes to pair this device.',
           },
           400
         );
@@ -2983,7 +2989,7 @@ export class CtrlStateDO {
       }
 
       if (method === 'POST' && path === '/api/device/messages/sync') {
-        if (body.userConsent !== true) {
+        if (body.userConsent !== true && body.userConsent !== 'true' && body.userConsent !== 1) {
           return json(
             { ok: false, error: 'User permission checkbox is required before syncing a message.' },
             400
@@ -3785,7 +3791,8 @@ export class CtrlStateDO {
       if (eff.status === 'suspended') {
         return json({ ok: false, error: 'Account is suspended.' }, 403);
       }
-      if (body.permissionAccepted !== true || body.agreementAccepted !== true) {
+      const isConsentTrue = (v: unknown) => v === true || v === 'true' || v === 1;
+      if (!isConsentTrue(body.permissionAccepted) || !isConsentTrue(body.agreementAccepted)) {
         return json(
           { ok: false, error: 'Both User Permission and User Agreement checkboxes are required.' },
           400

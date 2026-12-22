@@ -23,6 +23,7 @@ import {
   Power,
 } from 'lucide-react';
 import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
+import { ConsentCheckbox } from './ConsentCheckbox';
 import type {
   ChatBridgeConfigSummary,
   ChatDeliveryChannel,
@@ -753,40 +754,27 @@ export const DeviceChatSyncPage: React.FC<DeviceChatSyncPageProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#050B14] p-3.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={permissionTick}
-                onChange={(e) => {
-                  setPermissionTick(e.target.checked);
-                  if (error) setError('');
-                }}
-                className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-              />
-              <span>
-                <strong className="text-white">User Permission (Required):</strong>{' '}
-                I confirm that any phone, messaging account, or webhook I link
-                belongs to me or is used with explicit owner permission.
-              </span>
-            </label>
+            <ConsentCheckbox
+              id="chat-sync-permission-check"
+              checked={permissionTick}
+              onChange={(next) => {
+                setPermissionTick(next);
+                if (error) setError('');
+              }}
+              title="User Permission (Required):"
+              description="I confirm that any phone, messaging account, or webhook I link belongs to me or is used with explicit owner permission."
+            />
 
-            <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#050B14] p-3.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={agreementTick}
-                onChange={(e) => {
-                  setAgreementTick(e.target.checked);
-                  if (error) setError('');
-                }}
-                className="mt-0.5 h-4 w-4 accent-[#00E5FF] shrink-0"
-              />
-              <span>
-                <strong className="text-white">User Agreement (Required):</strong>{' '}
-                I accept the CTRL Terms of Service and Privacy Policy and agree
-                to comply with all messaging platform policies (including Meta
-                WhatsApp Cloud API rules).
-              </span>
-            </label>
+            <ConsentCheckbox
+              id="chat-sync-agreement-check"
+              checked={agreementTick}
+              onChange={(next) => {
+                setAgreementTick(next);
+                if (error) setError('');
+              }}
+              title="User Agreement (Required):"
+              description="I accept the CTRL Terms of Service and Privacy Policy and agree to comply with all messaging platform policies (including Meta WhatsApp Cloud API rules)."
+            />
           </div>
 
           <button
