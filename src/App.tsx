@@ -288,17 +288,21 @@ export default function App() {
 
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('pair') || params.get('enroll')) return false;
-    const standaloneMedia =
-      window.matchMedia?.('(display-mode: standalone)')?.matches ||
-      window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
-      window.matchMedia?.('(display-mode: minimal-ui)')?.matches;
-    const iosStandalone =
-      (window.navigator as unknown as { standalone?: boolean }).standalone ===
-      true;
-    const launcherFlag = params.get('launcher') === 'app';
-    return Boolean(standaloneMedia || iosStandalone || launcherFlag);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('pair') || params.get('enroll')) return false;
+      const standaloneMedia =
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
+        window.matchMedia?.('(display-mode: minimal-ui)')?.matches;
+      const iosStandalone =
+        (window.navigator as unknown as { standalone?: boolean }).standalone ===
+        true;
+      const launcherFlag = params.get('launcher') === 'app';
+      return Boolean(standaloneMedia || iosStandalone || launcherFlag);
+    } catch {
+      return false;
+    }
   });
   const [activeSection, _setActiveSection] = useState<NavSection>('dashboard');
   const [navHistory, setNavHistory] = useState<NavSection[]>([]);
@@ -2251,12 +2255,16 @@ export default function App() {
         onComplete={() => {
           setShowSplash(false);
           if (typeof window !== 'undefined') {
-            const url = new URL(window.location.href);
-            if (url.searchParams.has('launcher')) {
-              url.searchParams.delete('launcher');
-              const cleanUrl =
-                url.pathname + (url.search ? url.search : '') + url.hash;
-              window.history.replaceState({}, '', cleanUrl);
+            try {
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('launcher')) {
+                url.searchParams.delete('launcher');
+                const cleanUrl =
+                  url.pathname + (url.search ? url.search : '') + url.hash;
+                window.history.replaceState({}, '', cleanUrl);
+              }
+            } catch {
+              // Ignore URL/history errors in restricted WebViews
             }
           }
         }}
@@ -2270,7 +2278,11 @@ export default function App() {
         token={enrollToken}
         onExitEnroll={() => {
           if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname);
+            try {
+              window.history.replaceState({}, '', window.location.pathname);
+            } catch {
+              // Ignore history errors in restricted WebViews
+            }
           }
           setEnrollToken(null);
         }}

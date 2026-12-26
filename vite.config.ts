@@ -19,17 +19,12 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'prompt',
+        registerType: 'autoUpdate',
         includeAssets: [
-          'apple-touch-icon.png',
-          'icon.svg',
           'og-card.jpg',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/app/',
+          id: '/',
           name: 'CTRL Universal System',
           short_name: 'CTRL',
           description:
@@ -37,12 +32,8 @@ export default defineConfig(() => {
           theme_color: '#050B14',
           background_color: '#050B14',
           display: 'standalone',
-          start_url: '/app/?launcher=app',
-          scope: '/app/',
-          handle_links: 'not-preferred',
-          launch_handler: {
-            client_mode: 'focus-existing',
-          },
+          start_url: '/?launcher=app',
+          scope: '/',
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -65,6 +56,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
+          navigateFallback: '/index.html',
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/version.json'],
@@ -72,6 +67,7 @@ export default defineConfig(() => {
             /^\/api/,
             /^\/ws/,
             /^\/__/,
+            /^\/\.well-known/,
             /^\/robots\.txt$/,
             /^\/sitemap\.xml$/,
             /^\/version\.json$/,

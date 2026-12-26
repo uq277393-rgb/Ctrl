@@ -82,25 +82,35 @@ export function useAppUpdate(siteConfig: SiteGovernanceConfig) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      const updateSW = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-          setSwNeedRefresh(true);
-        },
-        onRegisteredSW(_swUrl, registration) {
-          if (registration) {
-            swRegistrationRef.current = registration;
-            void registration.update().catch(() => {});
-          }
-        },
-      });
-      updateSwFnRef.current = updateSW;
-    } catch {
-      // Dev mode without SW or unsupported browser
+    const isHttpOrigin =
+      window.location.protocol === 'https:' ||
+      window.location.protocol === 'http:';
+    if (isHttpOrigin && 'serviceWorker' in navigator) {
+      try {
+        const updateSW = registerSW({
+          immediate: true,
+          onNeedRefresh() {
+            setSwNeedRefresh(true);
+          },
+          onRegisteredSW(_swUrl, registration) {
+            if (registration) {
+              swRegistrationRef.current = registration;
+              void registration.update().catch(() => {});
+            }
+          },
+          onRegisterError() {
+            // Ignore SW registration failures in restricted WebViews
+          },
+        });
+        updateSwFnRef.current = updateSW;
+      } catch {
+        // Dev mode without SW or unsupported browser
+      }
     }
 
-    void checkVersionManifest();
+    if (isHttpOrigin) {
+      void checkVersionManifest();
+    }
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
