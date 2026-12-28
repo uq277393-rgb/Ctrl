@@ -72,9 +72,9 @@ function detectInitialPublicView(): PublicPageView {
 const PUBLIC_SEO_MAP: Record<Exclude<PublicPageView, GuidePageData['id']>, { path: string; title: string; description: string }> = {
   home: {
     path: '/',
-    title: 'Ctrl - Control Panel & Developer Workspace',
+    title: 'CTRL - Unified Workspace & Command Center | Projects, Accounts, Automation in One Place',
     description:
-      'Organize projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and run webhook automations in Ctrl Control Panel.',
+      'CTRL is an all-in-one unified workspace. Manage projects, accounts, emails, systems, automation, security and monitoring from one command center.',
   },
   about: {
     path: '/about',
@@ -115,6 +115,9 @@ function syncDocumentSeo(view: PublicPageView) {
     if (el) el.setAttribute(attr, value);
   };
 
+  setMeta('meta[name="robots"]', 'content', view === 'home' ? 'index, follow' : 'noindex, follow', {
+    name: 'robots',
+  });
   setMeta('meta[name="description"]', 'content', meta.description, { name: 'description' });
   setMeta('link[rel="canonical"]', 'href', canonicalUrl, { rel: 'canonical' });
   setMeta('meta[property="og:title"]', 'content', meta.title, { property: 'og:title' });
@@ -553,6 +556,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       {/* Main Content */}
       <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8 sm:py-12">
         {publicView === 'home' && (
+          <>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Left Column: Clear Product Information & Consent Disclosures */}
             <section className="lg:col-span-7 space-y-6">
@@ -576,7 +580,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       id="ctrl-login-heading"
                       className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight text-white"
                     >
-                      CTRL Developer Workspace &amp; Operations Hub
+                      CTRL - Unified Workspace &amp; Command Center
                     </h1>
                   </div>
                 </div>
@@ -1223,6 +1227,108 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </p>
             </section>
           </div>
+          <div className="mt-10 space-y-8">
+            <section
+              aria-labelledby="ctrl-features-heading"
+              className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 space-y-6"
+            >
+              <div className="space-y-2">
+                <h2
+                  id="ctrl-features-heading"
+                  className="text-xl sm:text-2xl font-semibold tracking-tight text-white"
+                >
+                  Everything Inside Your Personal CTRL Command Center
+                </h2>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  CTRL is an all-in-one SaaS workspace designed so individuals, builders, and technical teams can manage daily operations from one unified dashboard. After creating an account, you unlock a private personal command center where Projects, Accounts &amp; Email, Mobile &amp; Systems, Automation, Security, Monitoring, and CTRL Mind work together seamlessly in real time without switching across disconnected browser tools, spreadsheets, or scattered utilities.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-[#00E5FF]">Projects</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Organize product roadmaps, engineering milestones, daily deliverables, and Markdown documentation in one structured workspace. Track priorities, update task statuses in real time, attach notes, and review overall project progress quickly across desktop and mobile screens.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-[#00E5FF]">Accounts &amp; Email</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Sign in with Gmail or email and password, switch between multiple saved accounts on a single device, and edit your display name, profile photo, password, or verified email anytime from the Account Info menu with isolated per-account storage.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-emerald-400">Mobile &amp; Systems</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Automatically adapt between desktop mode and mobile mode, pair your own laptop and smartphone using explicit confirmation popups and a time-limited 6-digit PIN, or administer authorized Linux servers through the interactive Web-SSH console with instant lock and disconnect controls.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-[#B4A6FF]">Automation</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Build reliable event-driven webhook workflows, configure HTTPS API requests with custom headers and structured JSON payloads, schedule recurring jobs, probe service endpoints, and trigger IoT MQTT topic commands directly from your browser without managing external cron servers.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-amber-300">Security</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Safeguard sensitive credentials inside a browser-local AES-256-GCM encrypted vault, generate TOTP two-factor authentication codes, and enforce an App Security PIN lock screen whenever you or anyone else re-opens your CTRL session on desktop or mobile.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-[#00E5FF]">Monitoring</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Inspect live webhook run logs, HTTPS endpoint health checks, MQTT IoT telemetry feeds, and paired device activity history in real time, and export a complete JSON backup archive of your personal workspace configuration whenever you need one.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                <h2 className="text-sm font-semibold text-[#B4A6FF]">CTRL Mind</h2>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  CTRL Mind acts as your structured thinking and planning layer inside the command center. Capture ideas, connect operational context across active projects, remote systems, and scheduled automations, and keep workspace notes and priorities aligned so every decision turns into clear execution from one place.
+                </p>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="ctrl-faq-heading"
+              className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 space-y-4"
+            >
+              <h2
+                id="ctrl-faq-heading"
+                className="text-xl font-semibold tracking-tight text-white"
+              >
+                Frequently Asked Questions
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-white">What is CTRL?</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    CTRL is a unified browser-based SaaS workspace and command center built for makers, engineers, and modern teams. Once you sign in, you get a personal dashboard combining Projects, Accounts &amp; Email, Mobile &amp; Systems, Automation, Security, Monitoring, and CTRL Mind in one place without installing extra desktop software or maintaining separate tools.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-white">Is CTRL free?</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Yes, CTRL is free to sign up and use directly in any modern desktop or mobile web browser with no external software installers required, fast workspace switching, built-in client-side vault encryption, and full ownership over your personal workspace data and JSON backups.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#07101F] p-4 space-y-1.5">
+                  <h2 className="text-sm font-semibold text-white">How to create account in CTRL?</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    In the sign-in panel above, select Create Account, enter your display name, Gmail or email address, and a strong password, tick both User Permission and User Agreement checkboxes, and click Create Account—or sign in instantly with official Google Sign-In in seconds.
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+          </>
         )}
 
         {publicView === 'about' && (

@@ -4529,18 +4529,33 @@ interface SeoRouteMeta {
 const SEO_ROUTES: Record<string, SeoRouteMeta> = {
   '/': {
     path: '/',
-    title: 'Ctrl - Control Panel & Developer Workspace',
+    title: 'CTRL - Unified Workspace & Command Center | Projects, Accounts, Automation in One Place',
     description:
-      'Organize projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and run webhook automations in Ctrl Control Panel.',
-    heading: 'Ctrl - Control Panel & Developer Workspace',
+      'CTRL is an all-in-one unified workspace. Manage projects, accounts, emails, systems, automation, security and monitoring from one command center.',
+    heading: 'CTRL - Unified Workspace & Command Center',
     bodyHtml:
-      '<p>Organize engineering projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and schedule webhook automations in one browser-based workspace.</p>' +
-      '<ul>' +
-      '<li>Project milestones, daily tasks, and browser-local AES-256-GCM encrypted notes</li>' +
-      '<li>Owner-authorized companion device pairing with explicit 6-digit PIN verification</li>' +
-      '<li>Web-SSH interactive operations console and HTTPS API health checks</li>' +
-      '<li>MQTT IoT sensor telemetry monitoring and scheduled webhook workflows</li>' +
-      '</ul>',
+      '<p>CTRL is an all-in-one SaaS workspace designed so individuals, builders, and technical teams can manage daily operations from one unified dashboard. After creating an account, you unlock a private personal command center where Projects, Accounts &amp; Email, Mobile &amp; Systems, Automation, Security, Monitoring, and CTRL Mind work together seamlessly in real time without switching across disconnected browser tools, spreadsheets, or scattered utilities.</p>' +
+      '<h2>Projects</h2>' +
+      '<p>Organize product roadmaps, engineering milestones, daily deliverables, and Markdown documentation in one structured workspace. Track priorities, update task statuses in real time, attach notes, and review overall project progress quickly across desktop and mobile screens.</p>' +
+      '<h2>Accounts &amp; Email</h2>' +
+      '<p>Sign in with Gmail or email and password, switch between multiple saved accounts on a single device, and edit your display name, profile photo, password, or verified email anytime from the Account Info menu with isolated per-account storage.</p>' +
+      '<h2>Mobile &amp; Systems</h2>' +
+      '<p>Automatically adapt between desktop mode and mobile mode, pair your own laptop and smartphone using explicit confirmation popups and a time-limited 6-digit PIN, or administer authorized Linux servers through the interactive Web-SSH console with instant lock and disconnect controls.</p>' +
+      '<h2>Automation</h2>' +
+      '<p>Build reliable event-driven webhook workflows, configure HTTPS API requests with custom headers and structured JSON payloads, schedule recurring jobs, probe service endpoints, and trigger IoT MQTT topic commands directly from your browser without managing external cron servers.</p>' +
+      '<h2>Security</h2>' +
+      '<p>Safeguard sensitive credentials inside a browser-local AES-256-GCM encrypted vault, generate TOTP two-factor authentication codes, and enforce an App Security PIN lock screen whenever you or anyone else re-opens your CTRL session on desktop or mobile.</p>' +
+      '<h2>Monitoring</h2>' +
+      '<p>Inspect live webhook run logs, HTTPS endpoint health checks, MQTT IoT telemetry feeds, and paired device activity history in real time, and export a complete JSON backup archive of your personal workspace configuration whenever you need one.</p>' +
+      '<h2>CTRL Mind</h2>' +
+      '<p>CTRL Mind acts as your structured thinking and planning layer inside the command center. Capture ideas, connect operational context across active projects, remote systems, and scheduled automations, and keep workspace notes and priorities aligned so every decision turns into clear execution from one place.</p>' +
+      '<h2>Frequently Asked Questions</h2>' +
+      '<h3>What is CTRL?</h3>' +
+      '<p>CTRL is a unified browser-based SaaS workspace and command center built for makers, engineers, and modern teams. Once you sign in, you get a personal dashboard combining Projects, Accounts &amp; Email, Mobile &amp; Systems, Automation, Security, Monitoring, and CTRL Mind in one place without installing extra desktop software or maintaining separate tools.</p>' +
+      '<h3>Is CTRL free?</h3>' +
+      '<p>Yes, CTRL is free to sign up and use directly in any modern desktop or mobile web browser with no external software installers required, fast workspace switching, built-in client-side vault encryption, and full ownership over your personal workspace data and JSON backups.</p>' +
+      '<h3>How to create account in CTRL?</h3>' +
+      '<p>In the sign-in panel on the CTRL landing page, select Create Account, enter your display name, Gmail or email address, and a strong password, tick both User Permission and User Agreement checkboxes, and click Create Account—or sign in instantly with official Google Sign-In in seconds.</p>',
     changefreq: 'weekly',
     priority: '1.0',
   },
@@ -4688,21 +4703,16 @@ function buildRobotsTxt(): string {
 }
 
 function buildSitemapXml(): string {
-  const urls = Object.values(SEO_ROUTES)
-    .map(
-      (route) =>
-        `  <url>\n` +
-        `    <loc>${SEO_ORIGIN}${route.path}</loc>\n` +
-        `    <lastmod>${SEO_LASTMOD}</lastmod>\n` +
-        `    <changefreq>${route.changefreq}</changefreq>\n` +
-        `    <priority>${route.priority}</priority>\n` +
-        `  </url>`
-    )
-    .join('\n');
+  const rootRoute = SEO_ROUTES['/'];
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    `${urls}\n` +
+    `  <url>\n` +
+    `    <loc>${SEO_ORIGIN}${rootRoute.path}</loc>\n` +
+    `    <lastmod>${SEO_LASTMOD}</lastmod>\n` +
+    `    <changefreq>${rootRoute.changefreq}</changefreq>\n` +
+    `    <priority>${rootRoute.priority}</priority>\n` +
+    `  </url>\n` +
     `</urlset>\n`
   );
 }
@@ -4711,10 +4721,10 @@ function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
   const heading = escapeHtmlAttr(meta.heading);
   return (
     `<div id="root">` +
-    `<main style="max-width:760px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;line-height:1.6;">` +
-    `<h1 style="font-size:28px;font-weight:700;color:#ffffff;margin:0 0 12px 0;">${heading}</h1>` +
+    `<main style="max-width:820px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;line-height:1.65;">` +
+    `<h1 style="font-size:30px;font-weight:700;color:#ffffff;margin:0 0 14px 0;">${heading}</h1>` +
     `${meta.bodyHtml}` +
-    `<nav aria-label="Primary pages" style="display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:18px;">` +
+    `<nav aria-label="Primary pages" style="display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:20px;">` +
     `<a href="/" style="color:#00E5FF;">Home</a>` +
     `<a href="/iot-control" style="color:#00E5FF;">IoT Control</a>` +
     `<a href="/automation-webhooks" style="color:#00E5FF;">Automation Webhooks</a>` +
@@ -4728,6 +4738,10 @@ function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
   );
 }
 
+function getRobotsDirectiveForPath(pathname: string): string {
+  return normalizeSeoPath(pathname) === '/' ? 'index, follow' : 'noindex, follow';
+}
+
 function injectSeoIntoHtml(html: string, pathname: string): string {
   const meta = getSeoMetaForPath(pathname);
   const canonicalUrl = `${SEO_ORIGIN}${meta.path === '/' ? '/' : meta.path}`;
@@ -4735,6 +4749,7 @@ function injectSeoIntoHtml(html: string, pathname: string): string {
   const safeDesc = escapeHtmlAttr(meta.description);
   const safeCanonical = escapeHtmlAttr(canonicalUrl);
   const safeOgImage = escapeHtmlAttr(SEO_OG_IMAGE);
+  const robotsDirective = getRobotsDirectiveForPath(pathname);
 
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/i, '')
@@ -4746,11 +4761,11 @@ function injectSeoIntoHtml(html: string, pathname: string): string {
 
   const seoHeadTags = [
     `<title>${safeTitle}</title>`,
-    `<meta name="robots" content="index, follow" />`,
+    `<meta name="robots" content="${robotsDirective}" />`,
     `<meta name="description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeCanonical}" />`,
     `<meta property="og:type" content="website" />`,
-    `<meta property="og:site_name" content="Ctrl - Control Panel" />`,
+    `<meta property="og:site_name" content="CTRL - Unified Workspace &amp; Command Center" />`,
     `<meta property="og:url" content="${safeCanonical}" />`,
     `<meta property="og:title" content="${safeTitle}" />`,
     `<meta property="og:description" content="${safeDesc}" />`,
@@ -4838,7 +4853,7 @@ export default {
         const seoHtml = injectSeoIntoHtml(html, url.pathname);
         const headers = new Headers(assetResp.headers);
         headers.set('Content-Type', 'text/html; charset=utf-8');
-        headers.set('X-Robots-Tag', 'index, follow');
+        headers.set('X-Robots-Tag', getRobotsDirectiveForPath(url.pathname));
         headers.delete('Content-Length');
         return applySecurityHeaders(
           new Response(request.method === 'HEAD' ? null : seoHtml, {
