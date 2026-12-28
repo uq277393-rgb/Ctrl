@@ -33,6 +33,8 @@ import {
 import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
 import { ConsentCheckbox } from './ConsentCheckbox';
 import type {
+  ConnectRequestRecord,
+  DetectedDeviceMode,
   DeviceSecurityEvent,
   MembershipTier,
   MobileRemoteCommandType,
@@ -44,6 +46,10 @@ interface MyMobileControlPageProps {
   tier: MembershipTier;
   isGoogleSignedIn: boolean;
   deviceRefreshNonce: number;
+  sessionKey?: string;
+  currentMode?: DetectedDeviceMode;
+  deviceSummary?: string;
+  lastConnectResolved?: { requestId: string; status: string; deviceName?: string } | null;
   getAuthHeaders: () => Promise<Record<string, string>>;
   onAuditEvent?: (action: string, detail: string) => void;
   onUpgradeClick?: () => void;
@@ -88,6 +94,10 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   tier,
   isGoogleSignedIn,
   deviceRefreshNonce,
+  sessionKey = '',
+  currentMode = 'desktop',
+  deviceSummary = 'Web Browser',
+  lastConnectResolved = null,
   getAuthHeaders,
   onAuditEvent,
   onUpgradeClick,
@@ -116,6 +126,16 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
     pin: string;
   } | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  // Direct Same-Account Connect Request (Confirm Popup, No Link)
+  const [reqTargetMode, setReqTargetMode] = useState<'desktop' | 'mobile' | 'any'>(
+    currentMode === 'mobile' ? 'desktop' : 'mobile'
+  );
+  const [reqAgreementChecked, setReqAgreementChecked] = useState(false);
+  const [sendingRequest, setSendingRequest] = useState(false);
+  const [activeConnectReq, setActiveConnectReq] =
+    useState<ConnectRequestRecord | null>(null);
+  const [connectReqNotice, setConnectReqNotice] = useState('');
 
   // Per-device interaction states
   const [appSearch, setAppSearch] = useState<Record<string, string>>({});
@@ -327,6 +347,63 @@ start();
     }, 8000);
     return () => window.clearInterval(timer);
   }, [loadMyDevices]);
+
+  useEffect(() => {
+    if (!lastConnectResolved || !activeConnectReq) return;
+    if (lastConnectResolved.requestId !== activeConnectReq.id) return;
+    if (lastConnectResolved.status === 'approved') {
+      setConnectReqNotice(
+        `Confirmed & connected: ${lastConnectResolved.deviceName || 'Device'} is now paired to your account.`
+      );
+      setActiveConnectReq(null);
+      void loadMyDevices();
+    } else if (lastConnectResolved.status === 'declined') {
+      setConnectReqNotice('Connection request was declined on the other device.');
+      setActiveConnectReq(null);
+    }
+  }, [lastConnectResolved, activeConnectReq, loadMyDevices]);
+
+  const handleSendConnectRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reqAgreementChecked) {
+      setError('Please tick the Owner Authorization & User Agreement checkbox first.');
+      return;
+    }
+    setSendingRequest(true);
+    setError('');
+    setConnectReqNotice('');
+    try {
+      const headers = await getAuthHeaders();
+      const res = await apiFetch('/api/my-devices/connect-request', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requesterSessionId: sessionKey || `sess-${Date.now()}`,
+          requesterDeviceLabel: deviceSummary,
+          requesterMode: currentMode,
+          targetMode: reqTargetMode,
+          agreementAccepted: true,
+        }),
+      });
+      const data = await readApiJson<{ request?: ConnectRequestRecord }>(res);
+      if (!res.ok || !data.ok || !data.request) {
+        setError(data.error || 'Could not send connection request.');
+        return;
+      }
+      setActiveConnectReq(data.request);
+      onAuditEvent?.(
+        'Sent same-account connect popup request',
+        `Target: ${reqTargetMode}`
+      );
+    } catch {
+      setError('Unable to reach CTRL server. Check your internet connection.');
+    } finally {
+      setSendingRequest(false);
+    }
+  };
 
   const handleGeneratePairLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -608,12 +685,133 @@ start();
         </p>
       )}
 
+      {/* Direct Same-Account Connect Request (Confirm Popup, No Link Needed) */}
+      <section className="ctrl-glass rounded-2xl p-5 sm:p-6 border border-emerald-500/25 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            {currentMode === 'desktop' ? (
+              <Laptop className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <Smartphone className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+            )}
+            <div>
+              <h3 className="text-base font-semibold text-white">
+                Direct Connect (Same Account · Confirm Popup)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Open CTRL on your laptop/phone using this same account — no link
+                to copy. A confirmation popup with a matching code will appear
+                and only connect after you approve it.
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#07101F] px-3 py-1.5 text-[11px] font-mono text-[#00E5FF] shrink-0 self-start sm:self-auto">
+            This Device: {currentMode === 'desktop' ? 'Desktop Mode' : 'Mobile Mode'}
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => void handleSendConnectRequest(e)}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+        >
+          <div className="sm:col-span-6">
+            <label
+              htmlFor="direct-connect-target"
+              className="block text-xs text-slate-400 mb-1"
+            >
+              Send Confirmation Popup To
+            </label>
+            <select
+              id="direct-connect-target"
+              value={reqTargetMode}
+              onChange={(e) =>
+                setReqTargetMode(e.target.value as 'desktop' | 'mobile' | 'any')
+              }
+              className="w-full rounded-xl bg-[#07101F] border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-[#00E5FF]"
+            >
+              <option value="desktop">My Open Laptop / Desktop Tab</option>
+              <option value="mobile">My Open Mobile Phone Tab</option>
+              <option value="any">Any Other Open Tab on My Account</option>
+            </select>
+          </div>
+          <div className="sm:col-span-6">
+            <button
+              type="submit"
+              disabled={sendingRequest || !reqAgreementChecked || !isBrowserOnline}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-semibold text-[#050B14] hover:bg-emerald-400 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {sendingRequest
+                  ? 'Sending Popup...'
+                  : 'Send Confirm Popup (No Link)'}
+              </span>
+            </button>
+          </div>
+          <div className="sm:col-span-12">
+            <ConsentCheckbox
+              id="direct-connect-agreement-check"
+              checked={reqAgreementChecked}
+              onChange={(next) => {
+                setReqAgreementChecked(next);
+                if (error) setError('');
+              }}
+              title="Owner Authorization & User Agreement (Required):"
+              description="I am requesting a connection strictly to my own signed-in CTRL account. It will only connect after I verify the code and tick both consent boxes on that device."
+            />
+          </div>
+        </form>
+
+        {activeConnectReq && (
+          <div className="rounded-xl border border-emerald-500/40 bg-[#050B14] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-emerald-300">
+                Waiting for confirmation popup on your{' '}
+                {activeConnectReq.targetMode === 'desktop'
+                  ? 'laptop / desktop'
+                  : activeConnectReq.targetMode === 'mobile'
+                    ? 'mobile phone'
+                    : 'other open tab'}
+                ...
+              </p>
+              <p className="text-xs text-slate-400">
+                Verify this 6-digit code in the popup, tick both checkboxes, and
+                tap <strong className="text-white">Confirm &amp; Connect</strong>.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-center">
+                <p className="text-[10px] uppercase tracking-wider text-emerald-300">
+                  Match Code
+                </p>
+                <p className="font-mono text-lg font-bold tracking-[0.2em] text-white">
+                  {activeConnectReq.verificationCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveConnectReq(null)}
+                className="rounded-lg border border-white/12 px-3 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
+              >
+                Hide
+              </button>
+            </div>
+          </div>
+        )}
+
+        {connectReqNotice && (
+          <p className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
+            {connectReqNotice}
+          </p>
+        )}
+      </section>
+
       {/* Step 1: Generate 2FA Pairing Link + Secret PIN */}
       <section className="ctrl-glass rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Link2 className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
           <h3 className="text-base font-semibold text-white">
-            1. Pair Your Mobile Phone (2FA PIN Protected)
+            Or Pair via 2FA Link &amp; Secret PIN
           </h3>
         </div>
 

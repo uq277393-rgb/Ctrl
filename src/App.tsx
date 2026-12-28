@@ -34,9 +34,11 @@ import {
   syncUserProfileToFirestore,
   loadWorkspaceFromFirestore,
   saveWorkspaceToFirestore,
+  testConnection,
 } from './firebase';
 import { apiFetch, getWebSocketUrl, readApiJson } from './utils/api';
 import { useLocalStorage } from './hooks/useLocalStorage';
+import { useDeviceMode } from './hooks/useDeviceMode';
 import {
   analyzeCtrlInstruction,
   type CtrlExecutionPlan,
@@ -72,6 +74,7 @@ import type {
   MindSkill,
   InAppViewerTarget,
   MembershipStatusPayload,
+  ConnectRequestRecord,
 } from './types';
 import { LoginModal } from './components/LoginModal';
 import { TopBar, type TopSearchCandidate } from './components/TopBar';
@@ -94,6 +97,22 @@ import { SplashScreen } from './components/SplashScreen';
 import { HelpCenterPage } from './components/HelpCenterPage';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
+import { ConnectionRequestPopup } from './components/ConnectionRequestPopup';
+import { AppPinLockScreen } from './components/AppPinLockScreen';
+import {
+  consumePinHiddenElapsedMs,
+  createPinConfig,
+  getPinScopeKey,
+  isPinPromptDismissed,
+  isPinSessionUnlocked,
+  markPinTabHidden,
+  readPinConfig,
+  setPinPromptDismissed,
+  setPinSessionUnlocked,
+  writePinConfig,
+  type PinAutoLockTimeout,
+  type StoredAppPinConfig,
+} from './utils/appPin';
 import {
   DEFAULT_WALLPAPER_CONFIG,
   resolveWallpaperVisual,
@@ -369,6 +388,30 @@ export default function App() {
   const [mailRefreshNonce, setMailRefreshNonce] = useState(0);
   const [scheduleRefreshNonce, setScheduleRefreshNonce] = useState(0);
   const [deviceRefreshNonce, setDeviceRefreshNonce] = useState(0);
+  const {
+    modePreference,
+    detectedMode,
+    effectiveMode,
+    deviceSummary,
+    setModePreference,
+  } = useDeviceMode();
+  const [incomingConnectReq, setIncomingConnectReq] =
+    useState<ConnectRequestRecord | null>(null);
+  const [connectReqSubmitting, setConnectReqSubmitting] = useState(false);
+  const [connectReqError, setConnectReqError] = useState('');
+  const [lastConnectResolved, setLastConnectResolved] = useState<{
+    requestId: string;
+    status: string;
+    deviceName?: string;
+  } | null>(null);
+  const [pairedSelfDevice, setPairedSelfDevice] = useLocalStorage<{
+    deviceId: string;
+    deviceToken: string;
+    deviceName: string;
+  } | null>('ctrl_direct_paired_device', null);
+  const [pinConfig, setPinConfig] = useState<StoredAppPinConfig | null>(null);
+  const [isPinLocked, setIsPinLocked] = useState<boolean>(false);
+  const [showPinSetupPrompt, setShowPinSetupPrompt] = useState<boolean>(false);
   const [chatRefreshNonce, setChatRefreshNonce] = useState(0);
   const [operatorToken, setOperatorToken] = useState<string>('');
   const operatorTokenRef = useRef<string>('');
@@ -486,6 +529,7 @@ export default function App() {
         setUserName((prev) => prev || display);
         if (syncedProfileUidRef.current !== user.uid) {
           syncedProfileUidRef.current = user.uid;
+          void testConnection();
           void syncUserProfileToFirestore(user).catch(() => {
             // Non-blocking profile sync
           });
@@ -714,13 +758,19 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
+    const scope = getPinScopeKey(
+      firebaseUser?.uid,
+      firebaseUser?.email,
+      userName
+    );
+    setPinSessionUnlocked(scope, false);
     void signOut(auth);
     setUserName('');
     setOperatorToken('');
     operatorTokenRef.current = '';
     setActiveSection('dashboard');
     setSelectedCourseId(null);
-  }, [setUserName, setActiveSection]);
+  }, [firebaseUser?.uid, firebaseUser?.email, userName, setUserName, setActiveSection]);
 
   // Projects handlers
   const handleAddProject = useCallback(
@@ -2104,6 +2154,37 @@ export default function App() {
             }
           } else if (msg.type === 'device:updated') {
             setDeviceRefreshNonce((n) => n + 1);
+          } else if (msg.type === 'connect:request') {
+            const payload = msg as { request?: ConnectRequestRecord };
+            const req = payload.request;
+            if (
+              req &&
+              req.status === 'pending' &&
+              req.requesterSessionId !== sessionKey &&
+              (req.targetMode === 'any' || req.targetMode === detectedMode)
+            ) {
+              setConnectReqError('');
+              setIncomingConnectReq(req);
+            }
+          } else if (msg.type === 'connect:resolved') {
+            const payload = msg as {
+              requestId?: string;
+              status?: string;
+              deviceName?: string;
+            };
+            if (payload.requestId && payload.status) {
+              setLastConnectResolved({
+                requestId: payload.requestId,
+                status: payload.status,
+                deviceName: payload.deviceName,
+              });
+              setIncomingConnectReq((prev) =>
+                prev && prev.id === payload.requestId ? null : prev
+              );
+              if (payload.status === 'approved') {
+                setDeviceRefreshNonce((n) => n + 1);
+              }
+            }
           } else if (
             msg.type === 'chat:message' &&
             msg.message &&
@@ -2221,11 +2302,296 @@ export default function App() {
     firebaseUser,
     operatorToken,
     sessionKey,
+    detectedMode,
     refreshMembershipStatus,
     appendAuditLog,
     setTasks,
     setNotes,
   ]);
+
+  // Fetch pending same-account connect requests on login / focus
+  const checkPendingConnectRequests = useCallback(async () => {
+    if (!userName && !firebaseUser) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await apiFetch('/api/my-devices/connect-requests/pending', {
+        headers,
+      });
+      const data = await readApiJson<{ requests?: ConnectRequestRecord[] }>(res);
+      if (res.ok && data.ok && Array.isArray(data.requests)) {
+        const match = data.requests.find(
+          (req) =>
+            req.status === 'pending' &&
+            req.requesterSessionId !== sessionKey &&
+            (req.targetMode === 'any' || req.targetMode === detectedMode)
+        );
+        if (match) {
+          setIncomingConnectReq((prev) => prev || match);
+        }
+      }
+    } catch {
+      // Ignore offline check failures
+    }
+  }, [userName, firebaseUser, getAuthHeaders, sessionKey, detectedMode]);
+
+  useEffect(() => {
+    void checkPendingConnectRequests();
+    const onFocus = () => void checkPendingConnectRequests();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [checkPendingConnectRequests]);
+
+  // Keep directly paired laptop/browser companion online via lightweight heartbeat
+  useEffect(() => {
+    if (!pairedSelfDevice?.deviceToken) return;
+    let active = true;
+    const sendHb = async () => {
+      if (!active || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      try {
+        const res = await apiFetch('/api/device/heartbeat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${pairedSelfDevice.deviceToken}`,
+          },
+          body: JSON.stringify({
+            viewport: `${window.innerWidth}×${window.innerHeight}`,
+            networkInfo: effectiveMode === 'desktop' ? 'Desktop Mode' : 'Mobile Mode',
+          }),
+        });
+        if (res.status === 401 || res.status === 404) {
+          setPairedSelfDevice(null);
+        }
+      } catch {
+        // Ignore offline errors
+      }
+    };
+    void sendHb();
+    const timer = window.setInterval(() => void sendHb(), 25000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [pairedSelfDevice, effectiveMode, setPairedSelfDevice]);
+
+  const handleApproveConnectRequest = useCallback(
+    async ({
+      request,
+      deviceName,
+      permissionConsent,
+      userAgreementAccepted,
+    }: {
+      request: ConnectRequestRecord;
+      deviceName: string;
+      permissionConsent: boolean;
+      userAgreementAccepted: boolean;
+    }) => {
+      setConnectReqSubmitting(true);
+      setConnectReqError('');
+      try {
+        const headers = await getAuthHeaders();
+        const res = await apiFetch(
+          `/api/my-devices/connect-request/${encodeURIComponent(request.id)}/respond`,
+          {
+            method: 'POST',
+            headers: {
+              ...headers,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              action: 'approve',
+              permissionConsent,
+              userAgreementAccepted,
+              deviceName,
+              kind: detectedMode === 'desktop' ? 'Laptop' : 'Mobile',
+              platform: deviceSummary,
+              viewport: `${window.innerWidth}×${window.innerHeight}`,
+              cpuCores:
+                typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+                  ? `${navigator.hardwareConcurrency} Threads`
+                  : 'Browser',
+              memoryInfo: 'Browser Session',
+              battery: 'Web Session',
+              networkInfo:
+                detectedMode === 'desktop' ? 'Desktop Mode' : 'Mobile Mode',
+            }),
+          }
+        );
+        const data = await readApiJson<{
+          deviceId?: string;
+          deviceToken?: string;
+          deviceName?: string;
+        }>(res);
+        if (!res.ok || !data.ok) {
+          setConnectReqError(data.error || 'Could not confirm connection.');
+          return;
+        }
+        if (data.deviceId && data.deviceToken) {
+          setPairedSelfDevice({
+            deviceId: data.deviceId,
+            deviceToken: data.deviceToken,
+            deviceName: data.deviceName || deviceName,
+          });
+        }
+        setIncomingConnectReq(null);
+        setDeviceRefreshNonce((n) => n + 1);
+        setAlertMessage(`Connected "${data.deviceName || deviceName}" to your CTRL account.`);
+        appendAuditLog('Core', 'Confirmed same-account device connect', deviceName);
+      } catch {
+        setConnectReqError('Unable to reach CTRL server. Please try again.');
+      } finally {
+        setConnectReqSubmitting(false);
+      }
+    },
+    [getAuthHeaders, detectedMode, deviceSummary, setPairedSelfDevice, appendAuditLog]
+  );
+
+  const handleDeclineConnectRequest = useCallback(
+    async (request: ConnectRequestRecord) => {
+      setConnectReqSubmitting(true);
+      setConnectReqError('');
+      try {
+        const headers = await getAuthHeaders();
+        await apiFetch(
+          `/api/my-devices/connect-request/${encodeURIComponent(request.id)}/respond`,
+          {
+            method: 'POST',
+            headers: {
+              ...headers,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ action: 'decline' }),
+          }
+        );
+      } catch {
+        // Ignore network error on decline
+      } finally {
+        setIncomingConnectReq(null);
+        setConnectReqSubmitting(false);
+      }
+    },
+    [getAuthHeaders]
+  );
+
+  const handleDisconnectSelfDevice = useCallback(async () => {
+    if (!pairedSelfDevice?.deviceToken) return;
+    try {
+      await apiFetch('/api/device/disconnect', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${pairedSelfDevice.deviceToken}`,
+        },
+      });
+    } catch {
+      // Clear local binding even if server unreachable
+    }
+    const name = pairedSelfDevice.deviceName;
+    setPairedSelfDevice(null);
+    setDeviceRefreshNonce((n) => n + 1);
+    setAlertMessage(`Disconnected "${name}" from your CTRL account.`);
+    appendAuditLog('Core', 'Disconnected self device companion', name);
+  }, [pairedSelfDevice, setPairedSelfDevice, appendAuditLog]);
+
+  const pinScopeKey = useMemo(
+    () => getPinScopeKey(firebaseUser?.uid, firebaseUser?.email, userName),
+    [firebaseUser?.uid, firebaseUser?.email, userName]
+  );
+
+  // Sync App PIN state whenever active account changes (locks on fresh open/reload)
+  useEffect(() => {
+    if (!userName && !firebaseUser) {
+      setPinConfig(null);
+      setIsPinLocked(false);
+      setShowPinSetupPrompt(false);
+      return;
+    }
+    const existing = readPinConfig(pinScopeKey);
+    setPinConfig(existing);
+    if (existing?.enabled) {
+      setShowPinSetupPrompt(false);
+      setIsPinLocked(!isPinSessionUnlocked(pinScopeKey));
+    } else {
+      setIsPinLocked(false);
+      setShowPinSetupPrompt(!isPinPromptDismissed(pinScopeKey));
+    }
+  }, [pinScopeKey, userName, firebaseUser]);
+
+  // Auto-lock when app/tab stays hidden past configured timeout
+  useEffect(() => {
+    if (!pinConfig?.enabled || pinConfig.autoLockMinutes <= 0) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        markPinTabHidden(pinScopeKey);
+      } else if (document.visibilityState === 'visible') {
+        const elapsed = consumePinHiddenElapsedMs(pinScopeKey);
+        if (elapsed >= pinConfig.autoLockMinutes * 60 * 1000) {
+          setPinSessionUnlocked(pinScopeKey, false);
+          setIsPinLocked(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [pinScopeKey, pinConfig]);
+
+  const handleSetAppPin = useCallback(
+    async (
+      pin: string,
+      pinLength: 4 | 6,
+      autoLockMinutes: PinAutoLockTimeout = 0
+    ) => {
+      const nextCfg = await createPinConfig(pin, pinLength, autoLockMinutes);
+      writePinConfig(pinScopeKey, nextCfg);
+      setPinPromptDismissed(pinScopeKey, true);
+      setPinSessionUnlocked(pinScopeKey, true);
+      setPinConfig(nextCfg);
+      setIsPinLocked(false);
+      setShowPinSetupPrompt(false);
+      appendAuditLog(
+        'Security',
+        'Configured App Entry Security PIN',
+        `${pinLength}-digit PIN enabled`
+      );
+    },
+    [pinScopeKey, appendAuditLog]
+  );
+
+  const handleUpdatePinConfig = useCallback(
+    (nextCfg: StoredAppPinConfig) => {
+      writePinConfig(pinScopeKey, nextCfg);
+      setPinConfig(nextCfg);
+    },
+    [pinScopeKey]
+  );
+
+  const handleUpdatePinTimeout = useCallback(
+    (autoLockMinutes: PinAutoLockTimeout) => {
+      if (!pinConfig) return;
+      const nextCfg: StoredAppPinConfig = {
+        ...pinConfig,
+        autoLockMinutes,
+        updatedAt: new Date().toISOString(),
+      };
+      writePinConfig(pinScopeKey, nextCfg);
+      setPinConfig(nextCfg);
+    },
+    [pinScopeKey, pinConfig]
+  );
+
+  const handleRemoveAppPin = useCallback(() => {
+    writePinConfig(pinScopeKey, null);
+    setPinSessionUnlocked(pinScopeKey, false);
+    setPinConfig(null);
+    setIsPinLocked(false);
+    appendAuditLog('Security', 'Removed App Entry Security PIN', 'Disabled');
+  }, [pinScopeKey, appendAuditLog]);
+
+  const handleLockAppNow = useCallback(() => {
+    if (!pinConfig?.enabled) return;
+    setPinSessionUnlocked(pinScopeKey, false);
+    setIsPinLocked(true);
+  }, [pinScopeKey, pinConfig?.enabled]);
 
   const visibleNavItems = useMemo(
     () =>
@@ -2301,6 +2667,49 @@ export default function App() {
     );
   }
 
+  if (pinConfig?.enabled && isPinLocked) {
+    return (
+      <AppPinLockScreen
+        mode="unlock"
+        userName={userName || firebaseUser?.displayName || 'Operator'}
+        userEmail={firebaseUser?.email || null}
+        avatarUrl={avatarUrl}
+        pinConfig={pinConfig}
+        onUpdatePinConfig={handleUpdatePinConfig}
+        onUnlock={() => {
+          setPinSessionUnlocked(pinScopeKey, true);
+          setIsPinLocked(false);
+        }}
+        onForgotLogout={() => {
+          writePinConfig(pinScopeKey, null);
+          setPinSessionUnlocked(pinScopeKey, false);
+          setPinConfig(null);
+          setIsPinLocked(false);
+          handleLogout();
+        }}
+      />
+    );
+  }
+
+  if (showPinSetupPrompt && !pinConfig?.enabled) {
+    return (
+      <AppPinLockScreen
+        mode="setup"
+        userName={userName || firebaseUser?.displayName || 'Operator'}
+        userEmail={firebaseUser?.email || null}
+        avatarUrl={avatarUrl}
+        onSetupComplete={async (pin, len) => {
+          await handleSetAppPin(pin, len, 0);
+          setAlertMessage('App Security PIN enabled. CTRL will ask for this PIN next time you open the app.');
+        }}
+        onSkipSetup={() => {
+          setPinPromptDismissed(pinScopeKey, true);
+          setShowPinSetupPrompt(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#050B14] text-slate-100 flex flex-col relative">
       {/* Live User Wallpaper / Ambient Background Layer */}
@@ -2346,6 +2755,12 @@ export default function App() {
         userEmail={firebaseUser?.email || null}
         avatarUrl={avatarUrl}
         isAdmin={isAdmin}
+        hasPinEnabled={Boolean(pinConfig?.enabled)}
+        onLockApp={handleLockAppNow}
+        modePreference={modePreference}
+        detectedMode={detectedMode}
+        effectiveMode={effectiveMode}
+        onChangeModePreference={setModePreference}
         searchCandidates={searchCandidates}
         onCommandSearch={handleCommandSearch}
         onSelectSearchCandidate={handleSelectSearchCandidate}
@@ -2371,10 +2786,31 @@ export default function App() {
         }}
       />
 
+      {/* Active Connected Companion Notice (with instant Disconnect button) */}
+      {pairedSelfDevice && (
+        <div className="relative z-10 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-100">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">
+              This {detectedMode === 'desktop' ? 'Laptop / Desktop' : 'Mobile'} (
+              <strong className="text-white">{pairedSelfDevice.deviceName}</strong>) is connected to your CTRL account.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleDisconnectSelfDevice()}
+              className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+            >
+              Disconnect
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Navigation Strip */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden relative z-10 border-b border-white/8 bg-[#050B14]/70 px-4 py-2.5 overflow-x-auto"
+        className={`${
+          effectiveMode === 'mobile' ? 'block' : 'hidden'
+        } relative z-10 border-b border-white/8 bg-[#050B14]/70 px-4 py-2.5 overflow-x-auto`}
       >
         <div className="flex items-center gap-2 min-w-max">
           {visibleNavItems.map((item) => {
@@ -2426,11 +2862,17 @@ export default function App() {
       )}
 
       {/* Workspace Body */}
-      <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 gap-8 px-4 sm:px-6 py-6 sm:py-8">
+      <div
+        className={`relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 ${
+          effectiveMode === 'desktop' ? 'gap-6 lg:gap-8 overflow-x-auto' : 'gap-4'
+        } px-4 sm:px-6 py-6 sm:py-8`}
+      >
         {/* Desktop Sidebar */}
         <aside
           aria-label="Primary navigation"
-          className="hidden md:flex w-60 shrink-0 flex-col justify-between"
+          className={`${
+            effectiveMode === 'desktop' ? 'flex' : 'hidden'
+          } w-60 shrink-0 flex-col justify-between`}
         >
           <div className="sticky top-24 space-y-6">
             <nav className="ctrl-glass rounded-2xl p-2.5 space-y-1">
@@ -2716,6 +3158,9 @@ export default function App() {
                   chatRefreshNonce={chatRefreshNonce}
                   adminEmail={firebaseUser?.email || ADMIN_EMAIL}
                   sessionKey={sessionKey}
+                  currentMode={detectedMode}
+                  deviceSummary={deviceSummary}
+                  lastConnectResolved={lastConnectResolved}
                   operatorName={
                     userName || firebaseUser?.displayName || 'Operator'
                   }
@@ -2872,6 +3317,14 @@ export default function App() {
         userEmail={firebaseUser?.email || null}
         avatarUrl={avatarUrl}
         wallpaper={wallpaperConfig}
+        modePreference={modePreference}
+        detectedMode={detectedMode}
+        onChangeModePreference={setModePreference}
+        pinConfig={pinConfig}
+        onSetPin={handleSetAppPin}
+        onUpdatePinTimeout={handleUpdatePinTimeout}
+        onRemovePin={handleRemoveAppPin}
+        onLockNow={handleLockAppNow}
         onClose={() => setProfileModalOpen(false)}
         onSaveDisplayName={(next) => {
           setUserName(next);
@@ -2888,6 +3341,17 @@ export default function App() {
         onSaveWallpaper={(nextWp) => {
           setWallpaperConfig(nextWp);
         }}
+      />
+
+      {/* Same-Account Connection Confirmation Popup */}
+      <ConnectionRequestPopup
+        request={incomingConnectReq}
+        currentMode={detectedMode}
+        defaultDeviceName={deviceSummary}
+        isSubmitting={connectReqSubmitting}
+        error={connectReqError}
+        onApprove={handleApproveConnectRequest}
+        onDecline={handleDeclineConnectRequest}
       />
 
       {/* Offline Resilience Banner */}

@@ -305,9 +305,27 @@ interface InviteRecord {
   expiresAt: string;
 }
 
+interface ConnectRequestRecord {
+  id: string;
+  ownerAccountKey: string;
+  ownerEmail?: string;
+  ownerName: string;
+  requesterSessionId: string;
+  requesterDeviceLabel: string;
+  requesterMode: 'desktop' | 'mobile';
+  targetMode: 'any' | 'desktop' | 'mobile';
+  verificationCode: string;
+  status: 'pending' | 'approved' | 'declined' | 'expired';
+  deviceId?: string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt?: string;
+}
+
 interface StoreData {
   invites: InviteRecord[];
   devices: EnrolledDevice[];
+  connectRequests?: ConnectRequestRecord[];
 }
 
 type StoredTier = 'local' | 'member';
@@ -972,6 +990,9 @@ export class CtrlStateDO {
       this.store = {
         invites: Array.isArray(rawStore.invites) ? rawStore.invites : [],
         devices: Array.isArray(rawStore.devices) ? rawStore.devices : [],
+        connectRequests: Array.isArray(rawStore.connectRequests)
+          ? rawStore.connectRequests
+          : [],
       };
 
       const rawM = this.getKv<Partial<MembershipStoreData>>('membership', {});
@@ -2663,6 +2684,219 @@ export class CtrlStateDO {
         pairingPin,
         pairPath: `/?pair=${rawToken}`,
         invite: { id: invite.id, label: invite.label, expiresAt: invite.expiresAt },
+      });
+    }
+
+    // --- SAME-ACCOUNT DIRECT CONNECT REQUESTS (CONFIRM POPUP, NO LINK) ---
+    if (method === 'POST' && path === '/api/my-devices/connect-request') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const eff = this.getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      if (eff.status === 'suspended') return json({ ok: false, error: 'Account is suspended.' }, 403);
+      if (eff.siteConfig.maintenanceMode && !caller.isAdmin) {
+        return json({ ok: false, error: eff.siteConfig.maintenanceMessage }, 503);
+      }
+      const agreementOk =
+        body.agreementAccepted === true ||
+        body.agreementAccepted === 'true' ||
+        body.agreementAccepted === 1;
+      if (!agreementOk) {
+        return json(
+          {
+            ok: false,
+            error: 'Please accept the Owner Authorization & User Agreement checkbox first.',
+          },
+          400
+        );
+      }
+      const ownedCount = this.store.devices.filter(
+        (d) => d.ownerAccountKey === caller.accountKey
+      ).length;
+      if (ownedCount >= eff.maxDevices) {
+        return json(
+          {
+            ok: false,
+            error: `Your ${eff.planName} plan allows up to ${eff.maxDevices} connected devices. Remove an older device first.`,
+          },
+          403
+        );
+      }
+      const rawRequesterMode = cleanString(body.requesterMode, 16, 'mobile');
+      const requesterMode: 'desktop' | 'mobile' =
+        rawRequesterMode === 'desktop' ? 'desktop' : 'mobile';
+      const rawTargetMode = cleanString(body.targetMode, 16, 'any');
+      const targetMode: 'any' | 'desktop' | 'mobile' =
+        rawTargetMode === 'desktop' || rawTargetMode === 'mobile' ? rawTargetMode : 'any';
+
+      const record: ConnectRequestRecord = {
+        id: randomUuid(),
+        ownerAccountKey: caller.accountKey,
+        ownerEmail: caller.email,
+        ownerName: caller.displayName,
+        requesterSessionId: cleanString(body.requesterSessionId, 128, randomUuid()),
+        requesterDeviceLabel: cleanString(
+          body.requesterDeviceLabel,
+          80,
+          requesterMode === 'mobile' ? 'Mobile Browser' : 'Desktop Browser'
+        ),
+        requesterMode,
+        targetMode,
+        verificationCode: randomPin6(),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      };
+
+      const existingReqs = Array.isArray(this.store.connectRequests)
+        ? this.store.connectRequests.filter((r) => Date.parse(r.expiresAt) > Date.now() - 60000)
+        : [];
+      this.store.connectRequests = [record, ...existingReqs].slice(0, 60);
+      this.saveStore();
+
+      this.pushToWorkspace(caller.accountKey, {
+        type: 'connect:request',
+        request: record,
+      });
+
+      return json({ ok: true, request: record });
+    }
+
+    if (method === 'GET' && path === '/api/my-devices/connect-requests/pending') {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const now = Date.now();
+      const requests = (this.store.connectRequests || []).filter(
+        (r) =>
+          r.ownerAccountKey === caller.accountKey &&
+          r.status === 'pending' &&
+          Date.parse(r.expiresAt) > now
+      );
+      return json({ ok: true, requests });
+    }
+
+    const connectRespondMatch = path.match(/^\/api\/my-devices\/connect-request\/([^/]+)\/respond$/);
+    if (method === 'POST' && connectRespondMatch) {
+      const caller = await this.resolveCallerIdentity(request, body, url);
+      if (!caller.ok || !caller.strongAuth) {
+        return json({ ok: false, error: 'Verified session required.' }, 401);
+      }
+      const reqId = decodeURIComponent(connectRespondMatch[1]).slice(0, 128);
+      const allReqs = Array.isArray(this.store.connectRequests) ? this.store.connectRequests : [];
+      const target = allReqs.find((r) => r.id === reqId);
+
+      if (!target || target.ownerAccountKey !== caller.accountKey) {
+        return json({ ok: false, error: 'Connection request not found.' }, 404);
+      }
+      if (target.status !== 'pending') {
+        return json({ ok: false, error: 'This request has already been handled.' }, 410);
+      }
+      if (Date.now() >= Date.parse(target.expiresAt)) {
+        target.status = 'expired';
+        target.resolvedAt = new Date().toISOString();
+        this.store.connectRequests = allReqs;
+        this.saveStore();
+        return json({ ok: false, error: 'This connection request expired.' }, 410);
+      }
+
+      const action = cleanString(body.action, 16, 'decline');
+      if (action === 'decline') {
+        target.status = 'declined';
+        target.resolvedAt = new Date().toISOString();
+        this.store.connectRequests = allReqs;
+        this.saveStore();
+        this.pushToWorkspace(caller.accountKey, {
+          type: 'connect:resolved',
+          requestId: target.id,
+          status: 'declined',
+        });
+        return json({ ok: true, status: 'declined' });
+      }
+
+      const isTrue = (v: unknown) => v === true || v === 'true' || v === 1;
+      if (!isTrue(body.permissionConsent) || !isTrue(body.userAgreementAccepted)) {
+        return json(
+          {
+            ok: false,
+            error:
+              'Please tick both the User Device Permission and User Agreement checkboxes to confirm.',
+          },
+          400
+        );
+      }
+
+      const eff = this.getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      const ownedCount = this.store.devices.filter(
+        (d) => d.ownerAccountKey === caller.accountKey
+      ).length;
+      if (ownedCount >= eff.maxDevices) {
+        return json(
+          {
+            ok: false,
+            error: `Your ${eff.planName} plan allows up to ${eff.maxDevices} connected devices.`,
+          },
+          403
+        );
+      }
+
+      const deviceName = cleanString(body.deviceName, 80, 'My Laptop');
+      const rawKind = cleanString(body.kind, 20, 'Laptop') as DeviceKind;
+      const kind: DeviceKind = VALID_DEVICE_KINDS.includes(rawKind) ? rawKind : 'Laptop';
+      const deviceToken = randomHex(24);
+      const nowIso = new Date().toISOString();
+
+      const device: EnrolledDevice = {
+        id: randomUuid(),
+        ownerAccountKey: caller.accountKey,
+        ownerEmail: caller.email,
+        deviceTokenHash: await sha256Hex(deviceToken),
+        deviceName,
+        ownerName: caller.displayName,
+        kind,
+        platform: cleanString(body.platform, 80, 'Web Browser'),
+        cpuCores: cleanString(body.cpuCores, 32, 'Browser'),
+        memoryInfo: cleanString(body.memoryInfo, 40, 'Browser Session'),
+        viewport: cleanString(body.viewport, 40, '—'),
+        battery: cleanString(body.battery, 40, 'Web Session'),
+        networkInfo: cleanString(body.networkInfo, 40, 'Online'),
+        locked: false,
+        strictConfirm: true,
+        enrolledAt: nowIso,
+        lastSeen: nowIso,
+        commands: [],
+      };
+
+      target.status = 'approved';
+      target.deviceId = device.id;
+      target.resolvedAt = nowIso;
+      this.store.connectRequests = allReqs;
+      this.store.devices = [device, ...this.store.devices];
+      this.saveStore();
+
+      this.notifyAdminFleet('device-enrolled');
+      this.pushToWorkspace(caller.accountKey, {
+        type: 'device:updated',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
+      this.pushToWorkspace(caller.accountKey, {
+        type: 'connect:resolved',
+        requestId: target.id,
+        status: 'approved',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
+
+      return json({
+        ok: true,
+        status: 'approved',
+        deviceId: device.id,
+        deviceToken,
+        deviceName: device.deviceName,
+        kind: device.kind,
       });
     }
 

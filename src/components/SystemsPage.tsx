@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  DetectedDeviceMode,
   InAppViewerTarget,
   ManagedDevice,
   MembershipTier,
@@ -56,6 +57,9 @@ interface SystemsPageProps {
   chatRefreshNonce?: number;
   adminEmail: string;
   sessionKey: string;
+  currentMode?: DetectedDeviceMode;
+  deviceSummary?: string;
+  lastConnectResolved?: { requestId: string; status: string; deviceName?: string } | null;
   operatorName: string;
   getAdminToken: () => Promise<string | null>;
   getUserToken: () => Promise<string | null>;
@@ -83,6 +87,9 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
   chatRefreshNonce = 0,
   adminEmail,
   sessionKey,
+  currentMode = 'desktop',
+  deviceSummary = 'Web Browser',
+  lastConnectResolved = null,
   operatorName,
   getAdminToken,
   getUserToken,
@@ -223,6 +230,10 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
           tier={tier}
           isGoogleSignedIn={isGoogleSignedIn}
           deviceRefreshNonce={deviceRefreshNonce}
+          sessionKey={sessionKey}
+          currentMode={currentMode}
+          deviceSummary={deviceSummary}
+          lastConnectResolved={lastConnectResolved}
           getAuthHeaders={getAuthHeaders}
           onAuditEvent={onAuditEvent}
           onUpgradeClick={onNavigateMembership}

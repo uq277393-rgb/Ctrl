@@ -140,9 +140,27 @@ interface InviteRecord {
   expiresAt: string;
 }
 
+interface ConnectRequestRecord {
+  id: string;
+  ownerAccountKey: string;
+  ownerEmail?: string;
+  ownerName: string;
+  requesterSessionId: string;
+  requesterDeviceLabel: string;
+  requesterMode: 'desktop' | 'mobile';
+  targetMode: 'any' | 'desktop' | 'mobile';
+  verificationCode: string;
+  status: 'pending' | 'approved' | 'declined' | 'expired';
+  deviceId?: string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt?: string;
+}
+
 interface StoreData {
   invites: InviteRecord[];
   devices: EnrolledDevice[];
+  connectRequests?: ConnectRequestRecord[];
 }
 
 type StoredTier = 'local' | 'member';
@@ -360,6 +378,7 @@ function readStore(): StoreData {
   return {
     invites: Array.isArray(parsed.invites) ? parsed.invites : [],
     devices: Array.isArray(parsed.devices) ? parsed.devices : [],
+    connectRequests: Array.isArray(parsed.connectRequests) ? parsed.connectRequests : [],
   };
 }
 
@@ -2089,6 +2108,230 @@ async function startServer() {
       },
     });
   });
+
+  // --- SAME-ACCOUNT DIRECT CONNECT REQUESTS (CONFIRM POPUP, NO LINK) ---
+  app.post('/api/my-devices/connect-request', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+    if (eff.status === 'suspended') {
+      res.status(403).json({ ok: false, error: 'Account is suspended.' });
+      return;
+    }
+    if (eff.siteConfig.maintenanceMode && !caller.isAdmin) {
+      res.status(503).json({ ok: false, error: eff.siteConfig.maintenanceMessage });
+      return;
+    }
+    const agreementOk =
+      req.body?.agreementAccepted === true ||
+      req.body?.agreementAccepted === 'true' ||
+      req.body?.agreementAccepted === 1;
+    if (!agreementOk) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please accept the Owner Authorization & User Agreement checkbox first.',
+      });
+      return;
+    }
+
+    const store = readStore();
+    const ownedCount = store.devices.filter(
+      (d) => d.ownerAccountKey === caller.accountKey
+    ).length;
+    if (ownedCount >= eff.maxDevices) {
+      res.status(403).json({
+        ok: false,
+        error: `Your ${eff.planName} plan allows up to ${eff.maxDevices} connected devices. Remove an older device first.`,
+      });
+      return;
+    }
+
+    const rawRequesterMode = cleanString(req.body?.requesterMode, 16, 'mobile');
+    const requesterMode: 'desktop' | 'mobile' =
+      rawRequesterMode === 'desktop' ? 'desktop' : 'mobile';
+    const rawTargetMode = cleanString(req.body?.targetMode, 16, 'any');
+    const targetMode: 'any' | 'desktop' | 'mobile' =
+      rawTargetMode === 'desktop' || rawTargetMode === 'mobile'
+        ? rawTargetMode
+        : 'any';
+
+    const record: ConnectRequestRecord = {
+      id: crypto.randomUUID(),
+      ownerAccountKey: caller.accountKey,
+      ownerEmail: caller.email,
+      ownerName: caller.displayName,
+      requesterSessionId: cleanString(req.body?.requesterSessionId, 128, crypto.randomUUID()),
+      requesterDeviceLabel: cleanString(
+        req.body?.requesterDeviceLabel,
+        80,
+        requesterMode === 'mobile' ? 'Mobile Browser' : 'Desktop Browser'
+      ),
+      requesterMode,
+      targetMode,
+      verificationCode: String(crypto.randomInt(100000, 1000000)),
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    };
+
+    const existingReqs = Array.isArray(store.connectRequests)
+      ? store.connectRequests.filter((r) => Date.parse(r.expiresAt) > Date.now() - 60000)
+      : [];
+    store.connectRequests = [record, ...existingReqs].slice(0, 60);
+    writeStore(store);
+
+    pushToWorkspace(caller.accountKey, {
+      type: 'connect:request',
+      request: record,
+    });
+
+    res.json({ ok: true, request: record });
+  });
+
+  app.get('/api/my-devices/connect-requests/pending', async (req: Request, res: Response) => {
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok || !caller.strongAuth) {
+      res.status(401).json({ ok: false, error: 'Verified session required.' });
+      return;
+    }
+    const store = readStore();
+    const now = Date.now();
+    const list = (store.connectRequests || []).filter(
+      (r) =>
+        r.ownerAccountKey === caller.accountKey &&
+        r.status === 'pending' &&
+        Date.parse(r.expiresAt) > now
+    );
+    res.json({ ok: true, requests: list });
+  });
+
+  app.post(
+    '/api/my-devices/connect-request/:id/respond',
+    async (req: Request, res: Response) => {
+      const caller = await resolveCallerIdentity(req);
+      if (!caller.ok || !caller.strongAuth) {
+        res.status(401).json({ ok: false, error: 'Verified session required.' });
+        return;
+      }
+      const reqId = cleanString(req.params.id, 128);
+      const store = readStore();
+      const allReqs = Array.isArray(store.connectRequests) ? store.connectRequests : [];
+      const target = allReqs.find((r) => r.id === reqId);
+
+      if (!target || target.ownerAccountKey !== caller.accountKey) {
+        res.status(404).json({ ok: false, error: 'Connection request not found.' });
+        return;
+      }
+      if (target.status !== 'pending') {
+        res.status(410).json({ ok: false, error: 'This request has already been handled.' });
+        return;
+      }
+      if (Date.now() >= Date.parse(target.expiresAt)) {
+        target.status = 'expired';
+        target.resolvedAt = new Date().toISOString();
+        store.connectRequests = allReqs;
+        writeStore(store);
+        res.status(410).json({ ok: false, error: 'This connection request expired.' });
+        return;
+      }
+
+      const action = cleanString(req.body?.action, 16, 'decline');
+      if (action === 'decline') {
+        target.status = 'declined';
+        target.resolvedAt = new Date().toISOString();
+        store.connectRequests = allReqs;
+        writeStore(store);
+        pushToWorkspace(caller.accountKey, {
+          type: 'connect:resolved',
+          requestId: target.id,
+          status: 'declined',
+        });
+        res.json({ ok: true, status: 'declined' });
+        return;
+      }
+
+      const isTrue = (v: unknown) => v === true || v === 'true' || v === 1;
+      if (!isTrue(req.body?.permissionConsent) || !isTrue(req.body?.userAgreementAccepted)) {
+        res.status(400).json({
+          ok: false,
+          error: 'Please tick both the User Device Permission and User Agreement checkboxes to confirm.',
+        });
+        return;
+      }
+
+      const eff = getEffectiveMembership(caller.accountKey, caller.isAdmin);
+      const ownedCount = store.devices.filter(
+        (d) => d.ownerAccountKey === caller.accountKey
+      ).length;
+      if (ownedCount >= eff.maxDevices) {
+        res.status(403).json({
+          ok: false,
+          error: `Your ${eff.planName} plan allows up to ${eff.maxDevices} connected devices.`,
+        });
+        return;
+      }
+
+      const deviceName = cleanString(req.body?.deviceName, 80, 'My Laptop');
+      const rawKind = cleanString(req.body?.kind, 20, 'Laptop') as DeviceKind;
+      const kind: DeviceKind = VALID_DEVICE_KINDS.includes(rawKind) ? rawKind : 'Laptop';
+      const deviceToken = crypto.randomBytes(24).toString('hex');
+      const nowIso = new Date().toISOString();
+
+      const device: EnrolledDevice = {
+        id: crypto.randomUUID(),
+        ownerAccountKey: caller.accountKey,
+        ownerEmail: caller.email,
+        deviceTokenHash: sha256(deviceToken),
+        deviceName,
+        ownerName: caller.displayName,
+        kind,
+        platform: cleanString(req.body?.platform, 80, 'Web Browser'),
+        cpuCores: cleanString(req.body?.cpuCores, 32, 'Browser'),
+        memoryInfo: cleanString(req.body?.memoryInfo, 40, 'Browser Session'),
+        viewport: cleanString(req.body?.viewport, 40, '—'),
+        battery: cleanString(req.body?.battery, 40, 'Web Session'),
+        networkInfo: cleanString(req.body?.networkInfo, 40, 'Online'),
+        locked: false,
+        strictConfirm: true,
+        enrolledAt: nowIso,
+        lastSeen: nowIso,
+        commands: [],
+      };
+
+      target.status = 'approved';
+      target.deviceId = device.id;
+      target.resolvedAt = nowIso;
+      store.connectRequests = allReqs;
+      store.devices = [device, ...store.devices];
+      writeStore(store);
+
+      notifyAdminFleet('device-enrolled');
+      pushToWorkspace(caller.accountKey, {
+        type: 'device:updated',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
+      pushToWorkspace(caller.accountKey, {
+        type: 'connect:resolved',
+        requestId: target.id,
+        status: 'approved',
+        deviceId: device.id,
+        deviceName: device.deviceName,
+      });
+
+      res.json({
+        ok: true,
+        status: 'approved',
+        deviceId: device.id,
+        deviceToken,
+        deviceName: device.deviceName,
+        kind: device.kind,
+      });
+    }
+  );
 
   app.post(
     '/api/my-devices/:id/command',
@@ -5430,6 +5673,33 @@ async function startServer() {
       } catch (err) {
         next(err);
       }
+    });
+    // Clean up any stale dev service worker previously registered before devOptions.enabled was turned off
+    app.get(['/dev-sw.js', '/sw.js'], (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.type('application/javascript').send(`
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch (_) {}
+    try {
+      await self.registration.unregister();
+    } catch (_) {}
+    try {
+      const clients = await self.clients.matchAll({ type: 'window' });
+      clients.forEach((client) => {
+        try { client.navigate(client.url); } catch (_) {}
+      });
+    } catch (_) {}
+  })());
+});
+`.trim());
     });
     app.use(vite.middlewares);
   } else {

@@ -9,8 +9,15 @@ import {
   ExternalLink,
   ArrowRight,
   Palette,
+  Monitor,
+  Smartphone,
+  Lock,
 } from 'lucide-react';
-import type { NavSection } from '../types';
+import type {
+  DetectedDeviceMode,
+  DeviceModePreference,
+  NavSection,
+} from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export interface TopSearchCandidate {
@@ -37,6 +44,12 @@ interface TopBarProps {
   userEmail: string | null;
   avatarUrl: string | null;
   isAdmin: boolean;
+  hasPinEnabled?: boolean;
+  onLockApp?: () => void;
+  modePreference: DeviceModePreference;
+  detectedMode: DetectedDeviceMode;
+  effectiveMode: DetectedDeviceMode;
+  onChangeModePreference: (next: DeviceModePreference) => void;
   searchCandidates: TopSearchCandidate[];
   onCommandSearch: (query: string) => void;
   onSelectSearchCandidate: (candidate: TopSearchCandidate) => void;
@@ -51,6 +64,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   userEmail,
   avatarUrl,
   isAdmin,
+  hasPinEnabled = false,
+  onLockApp,
+  modePreference,
+  detectedMode,
+  effectiveMode,
+  onChangeModePreference,
   searchCandidates,
   onCommandSearch,
   onSelectSearchCandidate,
@@ -249,8 +268,36 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Zone 3: Install App & Profile Icon Right */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Mode Switcher, Install App & Profile Icon Right */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next: DeviceModePreference =
+                modePreference === 'auto'
+                  ? detectedMode === 'desktop'
+                    ? 'mobile'
+                    : 'desktop'
+                  : modePreference === 'desktop'
+                    ? 'mobile'
+                    : 'auto';
+              onChangeModePreference(next);
+            }}
+            title={`Layout mode: ${effectiveMode === 'desktop' ? 'Desktop' : 'Mobile'} (${modePreference === 'auto' ? 'Auto' : 'Manual'}). Click to switch.`}
+            aria-label={`Switch display mode. Currently ${effectiveMode} mode`}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0A1322]/80 px-2.5 py-2 text-xs font-medium text-slate-200 hover:border-[#00E5FF]/40 hover:text-[#00E5FF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {effectiveMode === 'desktop' ? (
+              <Monitor className="h-3.5 w-3.5 text-[#00E5FF]" aria-hidden="true" />
+            ) : (
+              <Smartphone className="h-3.5 w-3.5 text-[#00E5FF]" aria-hidden="true" />
+            )}
+            <span className="hidden lg:inline">
+              {effectiveMode === 'desktop' ? 'Desktop' : 'Mobile'}
+              {modePreference === 'auto' ? ' · Auto' : ''}
+            </span>
+          </button>
+
           <PWAInstallButton />
 
           <div className="relative shrink-0" ref={menuRef}>
@@ -310,6 +357,37 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
               </div>
 
+              <div className="px-2 py-2 border-b border-white/8 mb-1">
+                <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+                  Display Mode ({detectedMode === 'desktop' ? 'Desktop' : 'Mobile'} detected)
+                </p>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'desktop', label: 'Desktop' },
+                      { id: 'mobile', label: 'Mobile' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = modePreference === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeModePreference(opt.id)}
+                        className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#00E5FF]/20 border border-[#00E5FF]/45 text-[#00E5FF]'
+                            : 'border border-white/8 bg-[#07101F] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="button"
                 role="menuitem"
@@ -322,6 +400,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <Palette className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
                 <span>Profile &amp; Wallpaper Studio</span>
               </button>
+
+              {hasPinEnabled && onLockApp && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onLockApp();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-amber-200 transition-colors hover:bg-amber-500/10 hover:text-amber-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Lock className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span>Lock App (PIN)</span>
+                </button>
+              )}
 
               {!userEmail && (
                 <button

@@ -10,7 +10,17 @@ import {
   Sparkles,
   Upload,
   Trash2,
+  Monitor,
+  Smartphone,
+  Lock,
+  KeyRound,
 } from 'lucide-react';
+import type { DetectedDeviceMode, DeviceModePreference } from '../types';
+import {
+  verifyPinAgainstConfig,
+  type PinAutoLockTimeout,
+  type StoredAppPinConfig,
+} from '../utils/appPin';
 import {
   DEFAULT_WALLPAPER_CONFIG,
   STOCK_WALLPAPERS,
@@ -28,6 +38,14 @@ interface ProfileSettingsModalProps {
   userEmail: string | null;
   avatarUrl: string | null;
   wallpaper: UserWallpaperConfig;
+  modePreference: DeviceModePreference;
+  detectedMode: DetectedDeviceMode;
+  onChangeModePreference: (next: DeviceModePreference) => void;
+  pinConfig: StoredAppPinConfig | null;
+  onSetPin: (pin: string, pinLength: 4 | 6, autoLockMinutes: PinAutoLockTimeout) => Promise<void>;
+  onUpdatePinTimeout: (autoLockMinutes: PinAutoLockTimeout) => void;
+  onRemovePin: () => void;
+  onLockNow: () => void;
   onClose: () => void;
   onSaveDisplayName: (nextName: string) => void;
   onSaveAvatarUrl: (nextUrl: string | null) => void;
@@ -40,13 +58,29 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   userEmail,
   avatarUrl,
   wallpaper,
+  modePreference,
+  detectedMode,
+  onChangeModePreference,
+  pinConfig,
+  onSetPin,
+  onUpdatePinTimeout,
+  onRemovePin,
+  onLockNow,
   onClose,
   onSaveDisplayName,
   onSaveAvatarUrl,
   onSaveWallpaper,
 }) => {
   const [nameDraft, setNameDraft] = useState(displayName);
-  const [activeTab, setActiveTab] = useState<'profile' | 'stock' | 'gallery'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'security-pin' | 'stock' | 'gallery'>('profile');
+  const [pinLenDraft, setPinLenDraft] = useState<4 | 6>(pinConfig?.pinLength || 4);
+  const [currentPinDraft, setCurrentPinDraft] = useState('');
+  const [newPinDraft, setNewPinDraft] = useState('');
+  const [confirmPinDraft, setConfirmPinDraft] = useState('');
+  const [pinTimeoutDraft, setPinTimeoutDraft] = useState<PinAutoLockTimeout>(
+    pinConfig?.autoLockMinutes ?? 0
+  );
+  const [savingPin, setSavingPin] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<WallpaperCategory>('All');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -59,10 +93,15 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   React.useEffect(() => {
     if (open) {
       setNameDraft(displayName);
+      setPinLenDraft(pinConfig?.pinLength || 4);
+      setPinTimeoutDraft(pinConfig?.autoLockMinutes ?? 0);
+      setCurrentPinDraft('');
+      setNewPinDraft('');
+      setConfirmPinDraft('');
       setErrorMsg('');
       setStatusMsg('');
     }
-  }, [open, displayName]);
+  }, [open, displayName, pinConfig?.pinLength, pinConfig?.autoLockMinutes]);
 
   const filteredWallpapers = useMemo(() => {
     if (selectedCategory === 'All') return STOCK_WALLPAPERS;
@@ -189,6 +228,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           {(
             [
               { id: 'profile', label: 'Profile & Name', icon: <User className="h-3.5 w-3.5" /> },
+              {
+                id: 'security-pin',
+                label: pinConfig?.enabled ? 'Security PIN (ON)' : 'Security PIN',
+                icon: <Lock className="h-3.5 w-3.5" />,
+              },
               {
                 id: 'stock',
                 label: `Stock Wallpapers (${STOCK_WALLPAPERS.length})`,
@@ -339,6 +383,59 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   </div>
                 </form>
 
+                {/* Display Mode (Desktop / Mobile / Auto) */}
+                <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Device Layout Mode
+                    </span>
+                    <span className="text-[11px] font-mono text-[#00E5FF]">
+                      Detected: {detectedMode === 'desktop' ? 'Desktop' : 'Mobile'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'auto',
+                          label: 'Auto',
+                          icon: <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />,
+                        },
+                        {
+                          id: 'desktop',
+                          label: 'Desktop Mode',
+                          icon: <Monitor className="h-3.5 w-3.5" aria-hidden="true" />,
+                        },
+                        {
+                          id: 'mobile',
+                          label: 'Mobile Mode',
+                          icon: <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = modePreference === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onChangeModePreference(opt.id);
+                            flash(`Layout mode set to ${opt.label}.`);
+                          }}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#00E5FF]/15 border border-[#00E5FF]/45 text-[#00E5FF]'
+                              : 'border border-white/10 bg-[#07101F] text-slate-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {opt.icon}
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Wallpaper Preview + Brightness/Blur Tuning */}
                 <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-5 space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
@@ -442,6 +539,258 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'security-pin' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#050B14]/75 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#00E5FF]">
+                    <KeyRound className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      App Entry Security PIN
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                      {pinConfig?.enabled
+                        ? `Active (${pinConfig.pinLength}-digit PIN). Required whenever you re-open CTRL on this browser or app.`
+                        : 'Protect your CTRL workspace with a 4 or 6 digit PIN required whenever you re-open the app.'}
+                    </p>
+                  </div>
+                </div>
+                {pinConfig?.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onLockNow();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-4 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/25 cursor-pointer shrink-0"
+                  >
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Lock App Now</span>
+                  </button>
+                )}
+              </div>
+
+              {pinConfig?.enabled && (
+                <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-200">
+                    Auto-Lock When Away
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        { val: 0, label: 'On Re-open' },
+                        { val: 1, label: 'After 1 min' },
+                        { val: 5, label: 'After 5 min' },
+                        { val: 15, label: 'After 15 min' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => {
+                          setPinTimeoutDraft(opt.val);
+                          onUpdatePinTimeout(opt.val);
+                          flash(`Auto-lock set to ${opt.label}.`);
+                        }}
+                        className={`rounded-xl px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                          pinConfig.autoLockMinutes === opt.val
+                            ? 'bg-[#00E5FF]/20 border border-[#00E5FF]/45 text-[#00E5FF]'
+                            : 'border border-white/10 bg-[#07101F] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setErrorMsg('');
+                  const cleanNew = newPinDraft.replace(/\D/g, '');
+                  const cleanConfirm = confirmPinDraft.replace(/\D/g, '');
+                  if (cleanNew.length !== pinLenDraft) {
+                    setErrorMsg(`Please enter a ${pinLenDraft}-digit numeric PIN.`);
+                    return;
+                  }
+                  if (cleanNew !== cleanConfirm) {
+                    setErrorMsg('New PIN and confirm PIN do not match.');
+                    return;
+                  }
+                  setSavingPin(true);
+                  try {
+                    if (pinConfig?.enabled) {
+                      const ok = await verifyPinAgainstConfig(
+                        currentPinDraft.replace(/\D/g, ''),
+                        pinConfig
+                      );
+                      if (!ok) {
+                        setErrorMsg('Current PIN is incorrect.');
+                        return;
+                      }
+                    }
+                    await onSetPin(cleanNew, pinLenDraft, pinTimeoutDraft);
+                    setCurrentPinDraft('');
+                    setNewPinDraft('');
+                    setConfirmPinDraft('');
+                    flash(
+                      pinConfig?.enabled
+                        ? 'Security PIN updated successfully.'
+                        : 'App Security PIN enabled.'
+                    );
+                  } finally {
+                    setSavingPin(false);
+                  }
+                }}
+                className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-200">
+                    {pinConfig?.enabled ? 'Change Security PIN' : 'Enable Security PIN'}
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    {([4, 6] as const).map((len) => (
+                      <button
+                        key={len}
+                        type="button"
+                        onClick={() => {
+                          setPinLenDraft(len);
+                          setNewPinDraft('');
+                          setConfirmPinDraft('');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                          pinLenDraft === len
+                            ? 'bg-[#00E5FF]/20 border border-[#00E5FF]/45 text-[#00E5FF]'
+                            : 'border border-white/10 bg-[#07101F] text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {len}-Digit
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {pinConfig?.enabled && (
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="pin-current-input"
+                        className="block text-[11px] text-slate-400 mb-1"
+                      >
+                        Current PIN
+                      </label>
+                      <input
+                        id="pin-current-input"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={currentPinDraft}
+                        onChange={(e) =>
+                          setCurrentPinDraft(e.target.value.replace(/\D/g, ''))
+                        }
+                        placeholder="Enter current PIN"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2 text-sm font-mono tracking-[0.25em] text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label
+                      htmlFor="pin-new-input"
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      New {pinLenDraft}-Digit PIN
+                    </label>
+                    <input
+                      id="pin-new-input"
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={pinLenDraft}
+                      value={newPinDraft}
+                      onChange={(e) =>
+                        setNewPinDraft(
+                          e.target.value.replace(/\D/g, '').slice(0, pinLenDraft)
+                        )
+                      }
+                      placeholder={pinLenDraft === 4 ? '••••' : '••••••'}
+                      className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2 text-sm font-mono tracking-[0.25em] text-white outline-none focus:border-[#00E5FF]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="pin-confirm-input"
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Confirm New PIN
+                    </label>
+                    <input
+                      id="pin-confirm-input"
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={pinLenDraft}
+                      value={confirmPinDraft}
+                      onChange={(e) =>
+                        setConfirmPinDraft(
+                          e.target.value.replace(/\D/g, '').slice(0, pinLenDraft)
+                        )
+                      }
+                      placeholder={pinLenDraft === 4 ? '••••' : '••••••'}
+                      className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2 text-sm font-mono tracking-[0.25em] text-white outline-none focus:border-[#00E5FF]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {pinConfig?.enabled ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrorMsg('');
+                        const ok = await verifyPinAgainstConfig(
+                          currentPinDraft.replace(/\D/g, ''),
+                          pinConfig
+                        );
+                        if (!ok) {
+                          setErrorMsg(
+                            'Enter your current PIN above first to remove App Lock.'
+                          );
+                          return;
+                        }
+                        onRemovePin();
+                        setCurrentPinDraft('');
+                        setNewPinDraft('');
+                        setConfirmPinDraft('');
+                        flash('App Security PIN removed.');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Remove PIN</span>
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Stored as a salted SHA-256 hash on this device (works offline).
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={savingPin}
+                    className="rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-2 text-xs font-semibold text-[#050B14] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingPin
+                      ? 'Saving...'
+                      : pinConfig?.enabled
+                        ? 'Update PIN'
+                        : 'Save & Enable PIN'}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 

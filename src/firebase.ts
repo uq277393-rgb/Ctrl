@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   collection,
   doc,
   getDoc,
@@ -18,6 +19,7 @@ import {
   setDoc,
   updateDoc,
   serverTimestamp,
+  type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -27,7 +29,21 @@ export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain;
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+let firestoreInstance: Firestore;
+try {
+  firestoreInstance = initializeFirestore(
+    app,
+    {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 20 },
+      ignoreUndefinedProperties: true,
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+export const db = firestoreInstance;
 export const auth = getAuth(app);
 void setPersistence(auth, browserLocalPersistence).catch(() => {
   // Fallback to default persistence when third-party storage is restricted
@@ -92,7 +108,14 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let hasTestedConnection = false;
+
 export async function testConnection(): Promise<void> {
+  if (hasTestedConnection) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+  hasTestedConnection = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -104,8 +127,6 @@ export async function testConnection(): Promise<void> {
     }
   }
 }
-
-void testConnection();
 
 const syncInFlightByUid = new Map<string, Promise<void>>();
 

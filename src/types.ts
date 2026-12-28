@@ -628,3 +628,23 @@ export interface ChatBridgeConfigSummary {
   permissionAcceptedAt?: string;
   agreementAcceptedAt?: string;
 }
+
+export type DeviceModePreference = 'auto' | 'desktop' | 'mobile';
+export type DetectedDeviceMode = 'desktop' | 'mobile';
+
+export interface ConnectRequestRecord {
+  id: string;
+  ownerAccountKey: string;
+  ownerEmail?: string;
+  ownerName: string;
+  requesterSessionId: string;
+  requesterDeviceLabel: string;
+  requesterMode: DetectedDeviceMode;
+  targetMode: 'any' | DetectedDeviceMode;
+  verificationCode: string;
+  status: 'pending' | 'approved' | 'declined' | 'expired';
+  deviceId?: string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt?: string;
+}
