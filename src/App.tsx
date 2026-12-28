@@ -3,6 +3,11 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
   getRedirectResult,
   signOut,
   type User,
@@ -118,6 +123,15 @@ import {
   resolveWallpaperVisual,
   type UserWallpaperConfig,
 } from './data/stockWallpapers';
+import {
+  buildAccountScopeKey,
+  loadWorkspaceSnapshot,
+  normalizeProviderId,
+  readActiveWorkspaceScope,
+  saveWorkspaceSnapshot,
+  upsertSavedAccount,
+  writeActiveWorkspaceScope,
+} from './utils/savedAccounts';
 import { useAppUpdate } from './hooks/useAppUpdate';
 
 const PRO_LOCKED_SECTIONS: NavSection[] = [
@@ -456,6 +470,83 @@ export default function App() {
   triggerLiveUpdateRef.current = triggerLiveUpdate;
 
   const cloudHydratedUidRef = useRef<string | null>(null);
+  const workspaceDataRef = useRef({
+    tasks,
+    notes,
+    projects,
+    accounts,
+    emails,
+    vaultItems,
+    devices,
+    workflows,
+    connectors,
+    auditLogs,
+    completedModuleIds,
+  });
+  workspaceDataRef.current = {
+    tasks,
+    notes,
+    projects,
+    accounts,
+    emails,
+    vaultItems,
+    devices,
+    workflows,
+    connectors,
+    auditLogs,
+    completedModuleIds,
+  };
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  const persistCurrentWorkspaceSnapshot = useCallback(
+    (explicitScope?: string) => {
+      const targetScope = explicitScope || readActiveWorkspaceScope();
+      if (!targetScope) return;
+      saveWorkspaceSnapshot(targetScope, workspaceDataRef.current);
+    },
+    []
+  );
+
+  const applyWorkspaceSnapshot = useCallback(
+    (nextScope: string) => {
+      const prevScope = readActiveWorkspaceScope();
+      if (prevScope && prevScope !== nextScope) {
+        saveWorkspaceSnapshot(prevScope, workspaceDataRef.current);
+      }
+      if (!nextScope) {
+        writeActiveWorkspaceScope('');
+        return;
+      }
+      if (prevScope !== nextScope) {
+        const snap = loadWorkspaceSnapshot(nextScope);
+        setTasks((snap?.tasks as TaskItem[]) || []);
+        setNotes((snap?.notes as QuickNote[]) || []);
+        setProjects((snap?.projects as ProjectItem[]) || []);
+        setAccounts((snap?.accounts as AccountRecord[]) || []);
+        setEmails((snap?.emails as EmailRecord[]) || []);
+        setVaultItems((snap?.vaultItems as VaultItem[]) || []);
+        setDevices((snap?.devices as ManagedDevice[]) || []);
+        setWorkflows((snap?.workflows as AutomationWorkflow[]) || []);
+        setConnectors((snap?.connectors as SystemConnector[]) || []);
+        setAuditLogs((snap?.auditLogs as AuditLogEntry[]) || []);
+        setCompletedModuleIds(snap?.completedModuleIds || []);
+        writeActiveWorkspaceScope(nextScope);
+      }
+    },
+    [
+      setTasks,
+      setNotes,
+      setProjects,
+      setAccounts,
+      setEmails,
+      setVaultItems,
+      setDevices,
+      setWorkflows,
+      setConnectors,
+      setAuditLogs,
+      setCompletedModuleIds,
+    ]
+  );
   const initialSessionKey = useMemo(() => createId(), []);
   const [sessionKey] = useLocalStorage<string>('ctrl_session_key', initialSessionKey);
   const [enrollToken, setEnrollToken] = useState<string | null>(() => {
@@ -526,7 +617,19 @@ export default function App() {
           user.displayName?.trim() ||
           user.email?.split('@')[0] ||
           'Operator';
-        setUserName((prev) => prev || display);
+        const scope = buildAccountScopeKey(user.uid, user.email, display);
+        applyWorkspaceSnapshot(scope);
+        setUserName(display);
+        upsertSavedAccount({
+          uid: user.uid,
+          email: user.email,
+          displayName: display,
+          providerId: normalizeProviderId(
+            user.providerData?.[0]?.providerId,
+            true
+          ),
+          avatarUrl: user.photoURL || null,
+        });
         if (syncedProfileUidRef.current !== user.uid) {
           syncedProfileUidRef.current = user.uid;
           void testConnection();
@@ -539,7 +642,7 @@ export default function App() {
       }
     });
     return unsubscribe;
-  }, [setUserName]);
+  }, [setUserName, applyWorkspaceSnapshot]);
 
   useEffect(() => {
     let active = true;
@@ -706,24 +809,164 @@ export default function App() {
   const handleLogin = useCallback(
     (name: string) => {
       setGoogleAuthError('');
+      const scope = buildAccountScopeKey(null, null, name);
+      applyWorkspaceSnapshot(scope);
       setUserName(name);
+      upsertSavedAccount({
+        displayName: name,
+        providerId: 'local',
+      });
       appendAuditLog(
         'Security',
         'Operator session authorized',
         `Signed in as ${name}`
       );
     },
-    [setUserName, appendAuditLog]
+    [setUserName, appendAuditLog, applyWorkspaceSnapshot]
   );
 
-  const handleGoogleLogin = useCallback(async () => {
+  const handleEmailSignIn = useCallback(
+    async (email: string, password: string) => {
+      setGoogleAuthError('');
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      const user = credential.user;
+      const display =
+        user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
+      const scope = buildAccountScopeKey(user.uid, user.email, display);
+      applyWorkspaceSnapshot(scope);
+      setUserName(display);
+      upsertSavedAccount({
+        uid: user.uid,
+        email: user.email,
+        displayName: display,
+        providerId: 'password',
+        avatarUrl: user.photoURL || null,
+      });
+      appendAuditLog(
+        'Security',
+        isAdminUser(user)
+          ? 'Verified Admin session authorized'
+          : 'Signed in with Email & Password',
+        user.email || display
+      );
+      void syncUserProfileToFirestore(user).catch(() => {
+        // Non-blocking profile sync (only runs once email is verified)
+      });
+    },
+    [setUserName, appendAuditLog, applyWorkspaceSnapshot]
+  );
+
+  const handleEmailSignUp = useCallback(
+    async (displayName: string, email: string, password: string) => {
+      setGoogleAuthError('');
+      const credential = await createUserWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+      const user = credential.user;
+      try {
+        await updateProfile(user, { displayName });
+      } catch {
+        // Non-blocking display name profile update
+      }
+      try {
+        await sendEmailVerification(user);
+      } catch {
+        // User can resend verification from the in-app banner
+      }
+      const scope = buildAccountScopeKey(user.uid, user.email, displayName);
+      applyWorkspaceSnapshot(scope);
+      setUserName(displayName);
+      upsertSavedAccount({
+        uid: user.uid,
+        email: user.email,
+        displayName,
+        providerId: 'password',
+      });
+      setAlertMessage(
+        `Account created for ${email}. Please verify the link sent to your Gmail to enable cloud sync across devices.`
+      );
+      appendAuditLog(
+        'Security',
+        'Created new email/password account',
+        email
+      );
+    },
+    [setUserName, appendAuditLog, applyWorkspaceSnapshot]
+  );
+
+  const handlePasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(auth, email);
+  }, []);
+
+  const handleResendVerificationEmail = useCallback(async () => {
+    if (!firebaseUser || firebaseUser.emailVerified) return;
+    setVerifyBusy(true);
+    try {
+      await sendEmailVerification(firebaseUser);
+      setAlertMessage(
+        `Verification link re-sent to ${firebaseUser.email || 'your email'}. Check inbox and spam folder.`
+      );
+    } catch (err) {
+      setAlertMessage(
+        err instanceof Error
+          ? err.message
+          : 'Could not send verification email right now. Please try again in a minute.'
+      );
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [firebaseUser]);
+
+  const handleRefreshVerification = useCallback(async () => {
+    if (!firebaseUser) return;
+    setVerifyBusy(true);
+    try {
+      await firebaseUser.reload();
+      await firebaseUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setFirebaseUser(refreshed);
+      if (refreshed?.emailVerified) {
+        setAlertMessage('Email verified! Cloud sync is now active for your account.');
+        void syncUserProfileToFirestore(refreshed).catch(() => {});
+      } else {
+        setAlertMessage(
+          'Email is not verified yet. Open the link from your inbox first, then tap Refresh again.'
+        );
+      }
+    } catch {
+      setAlertMessage('Could not refresh verification status. Check your internet connection.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [firebaseUser]);
+
+  const handleGoogleLogin = useCallback(async (loginHint?: string) => {
     setGoogleAuthError('');
+    if (loginHint && loginHint.trim()) {
+      googleProvider.setCustomParameters({
+        prompt: 'select_account',
+        login_hint: loginHint.trim(),
+      });
+    } else {
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+    }
     try {
       const credential = await signInWithPopup(auth, googleProvider);
       const user = credential.user;
       const display =
         user.displayName?.trim() || user.email?.split('@')[0] || 'Operator';
+      const scope = buildAccountScopeKey(user.uid, user.email, display);
+      applyWorkspaceSnapshot(scope);
       setUserName(display);
+      upsertSavedAccount({
+        uid: user.uid,
+        email: user.email,
+        displayName: display,
+        providerId: 'google.com',
+        avatarUrl: user.photoURL || null,
+      });
       appendAuditLog(
         'Security',
         isAdminUser(user)
@@ -750,7 +993,7 @@ export default function App() {
       }
       throw err;
     }
-  }, [setUserName, appendAuditLog]);
+  }, [setUserName, appendAuditLog, applyWorkspaceSnapshot]);
 
   const handleGoogleRedirectLogin = useCallback(async () => {
     setGoogleAuthError('');
@@ -758,19 +1001,34 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
-    const scope = getPinScopeKey(
+    const activeScope = buildAccountScopeKey(
       firebaseUser?.uid,
       firebaseUser?.email,
       userName
     );
-    setPinSessionUnlocked(scope, false);
+    persistCurrentWorkspaceSnapshot(activeScope);
+    const pinScope = getPinScopeKey(
+      firebaseUser?.uid,
+      firebaseUser?.email,
+      userName
+    );
+    setPinSessionUnlocked(pinScope, false);
+    cloudHydratedUidRef.current = null;
+    syncedProfileUidRef.current = null;
     void signOut(auth);
     setUserName('');
     setOperatorToken('');
     operatorTokenRef.current = '';
     setActiveSection('dashboard');
     setSelectedCourseId(null);
-  }, [firebaseUser?.uid, firebaseUser?.email, userName, setUserName, setActiveSection]);
+  }, [
+    firebaseUser?.uid,
+    firebaseUser?.email,
+    userName,
+    persistCurrentWorkspaceSnapshot,
+    setUserName,
+    setActiveSection,
+  ]);
 
   // Projects handlers
   const handleAddProject = useCallback(
@@ -2660,6 +2918,9 @@ export default function App() {
     return (
       <LoginModal
         onLogin={handleLogin}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
         onGoogleLogin={handleGoogleLogin}
         onGoogleRedirectLogin={handleGoogleRedirectLogin}
         externalGoogleError={googleAuthError}
@@ -2785,6 +3046,35 @@ export default function App() {
           setSelectedCourseId(null);
         }}
       />
+
+      {/* Email Verification Notice (for Email/Password accounts until verified) */}
+      {firebaseUser && !firebaseUser.emailVerified && (
+        <div className="relative z-10 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+            <span>
+              Verify <strong className="text-white">{firebaseUser.email}</strong> from your inbox to turn on Cloud Sync across devices.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleResendVerificationEmail()}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                Resend Link
+              </button>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleRefreshVerification()}
+                className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-semibold text-[#050B14] hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+              >
+                I Verified &middot; Refresh
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Active Connected Companion Notice (with instant Disconnect button) */}
       {pairedSelfDevice && (

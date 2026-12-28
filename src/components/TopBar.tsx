@@ -12,6 +12,7 @@ import {
   Monitor,
   Smartphone,
   Lock,
+  UserPlus,
 } from 'lucide-react';
 import type {
   DetectedDeviceMode,
@@ -430,6 +431,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span>Sign in with Google</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-100 transition-colors hover:bg-white/8 hover:text-[#00E5FF] cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+                <span>Switch / Add Account</span>
+              </button>
 
               <button
                 type="button"

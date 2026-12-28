@@ -14,15 +14,35 @@ import {
   FileText,
   Scale,
   Info,
+  Mail,
+  Eye,
+  EyeOff,
+  UserPlus,
+  LogIn,
+  X,
+  User,
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import { ConsentCheckbox } from './ConsentCheckbox';
+import {
+  readSavedAccounts,
+  removeSavedAccount,
+  type SavedDeviceAccount,
+} from '../utils/savedAccounts';
 
 export type PublicPageView = 'home' | 'about' | 'privacy' | 'terms';
+type AuthTabMode = 'signin' | 'signup' | 'local';
 
 interface LoginModalProps {
   onLogin: (name: string) => void;
-  onGoogleLogin: () => Promise<void>;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onEmailSignUp: (
+    displayName: string,
+    email: string,
+    password: string
+  ) => Promise<void>;
+  onPasswordReset: (email: string) => Promise<void>;
+  onGoogleLogin: (loginHint?: string) => Promise<void>;
   onGoogleRedirectLogin: () => Promise<void>;
   externalGoogleError?: string;
 }
@@ -38,12 +58,27 @@ function detectInitialPublicView(): PublicPageView {
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   onLogin,
+  onEmailSignIn,
+  onEmailSignUp,
+  onPasswordReset,
   onGoogleLogin,
   onGoogleRedirectLogin,
   externalGoogleError,
 }) => {
+  const [authTab, setAuthTab] = useState<AuthTabMode>('signin');
+  const [savedAccounts, setSavedAccounts] = useState<SavedDeviceAccount[]>(() =>
+    readSavedAccounts()
+  );
   const [nameInput, setNameInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
+  const [authSuccessMsg, setAuthSuccessMsg] = useState('');
+  const [emailAuthDisabled, setEmailAuthDisabled] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
   const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
   const [copiedHost, setCopiedHost] = useState(false);
@@ -53,6 +88,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [consentError, setConsentError] = useState('');
   const [publicView, setPublicView] = useState<PublicPageView>(detectInitialPublicView);
   const inputRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
 
   const ensureConsentsAccepted = (): boolean => {
     if (!permissionChecked || !agreementChecked) {
@@ -88,6 +125,61 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  const classifyEmailAuthError = (err: unknown) => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const rawMessage = err instanceof Error ? err.message : String(err || '');
+    const combined = `${code} ${rawMessage}`;
+    setEmailAuthDisabled(false);
+
+    if (combined.includes('auth/operation-not-allowed')) {
+      setEmailAuthDisabled(true);
+      setFormError(
+        `Email/Password sign-in is not enabled yet in Firebase project "${FIREBASE_PROJECT_ID}". Enable it once in Firebase Console (Authentication → Sign-in method → Email/Password).`
+      );
+      return;
+    }
+    if (
+      combined.includes('auth/invalid-credential') ||
+      combined.includes('auth/wrong-password') ||
+      combined.includes('auth/user-not-found')
+    ) {
+      setFormError(
+        'Incorrect email or password. Double-check your details or switch to "Create Account".'
+      );
+      return;
+    }
+    if (combined.includes('auth/email-already-in-use')) {
+      setFormError(
+        'An account with this email already exists. Switch to "Existing Account" to sign in.'
+      );
+      return;
+    }
+    if (combined.includes('auth/weak-password')) {
+      setFormError('Password is too weak. Use at least 6 characters.');
+      return;
+    }
+    if (combined.includes('auth/invalid-email')) {
+      setFormError('Please enter a valid Gmail or email address.');
+      return;
+    }
+    if (combined.includes('auth/too-many-requests')) {
+      setFormError(
+        'Too many attempts. Wait a minute and try again, or reset your password.'
+      );
+      return;
+    }
+    if (combined.includes('auth/network-request-failed')) {
+      setFormError(
+        'Network error reaching Firebase Auth. Check your internet connection and try again.'
+      );
+      return;
+    }
+    setFormError(rawMessage || 'Could not complete sign-in. Please try again.');
+  };
+
   const classifyGoogleError = (rawMessage: string, code = '') => {
     const combined = `${code} ${rawMessage}`;
     if (
@@ -106,7 +198,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
     if (combined.includes('popup-blocked')) {
       setGoogleError(
-        'Popup was blocked by browser. Use the Redirect Sign-In button below or enter a Workspace Name.'
+        'Popup was blocked by browser. Use the Redirect Sign-In button below or sign in with Email & Password.'
       );
       return;
     }
@@ -124,7 +216,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
     setGoogleError(
       rawMessage ||
-        'Google sign-in could not complete. Try Redirect Sign-In or Workspace Name below.'
+        'Google sign-in could not complete. Try Redirect Sign-In or Email & Password below.'
     );
   };
 
@@ -133,6 +225,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       classifyGoogleError(externalGoogleError);
     }
   }, [externalGoogleError]);
+
+  const clearFeedback = () => {
+    setFormError('');
+    setAuthSuccessMsg('');
+    setEmailAuthDisabled(false);
+    setGoogleError('');
+    setUnauthorizedHost(null);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,20 +243,97 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       inputRef.current?.focus();
       return;
     }
-    setFormError('');
-    setGoogleError('');
-    setUnauthorizedHost(null);
+    clearFeedback();
     onLogin(trimmed);
   };
 
-  const handleGoogle = async () => {
+  const handleEmailSignInSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!ensureConsentsAccepted()) return;
-    setFormError('');
-    setGoogleError('');
-    setUnauthorizedHost(null);
+    const cleanEmail = emailInput.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFormError('Please enter a valid Gmail or email address.');
+      emailRef.current?.focus();
+      return;
+    }
+    if (!passwordInput) {
+      setFormError('Please enter your password.');
+      passwordRef.current?.focus();
+      return;
+    }
+    clearFeedback();
+    setEmailBusy(true);
+    try {
+      await onEmailSignIn(cleanEmail, passwordInput);
+    } catch (err) {
+      classifyEmailAuthError(err);
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleEmailSignUpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ensureConsentsAccepted()) return;
+    const cleanName = nameInput.trim();
+    const cleanEmail = emailInput.trim().toLowerCase();
+    if (!cleanName) {
+      setFormError('Please enter your display name for the new account.');
+      inputRef.current?.focus();
+      return;
+    }
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFormError('Please enter a valid Gmail or email address.');
+      emailRef.current?.focus();
+      return;
+    }
+    if (passwordInput.length < 6) {
+      setFormError('Password must be at least 6 characters long.');
+      passwordRef.current?.focus();
+      return;
+    }
+    if (passwordInput !== confirmPasswordInput) {
+      setFormError('Passwords do not match. Please re-enter carefully.');
+      return;
+    }
+    clearFeedback();
+    setEmailBusy(true);
+    try {
+      await onEmailSignUp(cleanName, cleanEmail, passwordInput);
+    } catch (err) {
+      classifyEmailAuthError(err);
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const cleanEmail = emailInput.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFormError('Enter your Gmail / email above first, then tap Forgot Password.');
+      emailRef.current?.focus();
+      return;
+    }
+    clearFeedback();
+    setResetBusy(true);
+    try {
+      await onPasswordReset(cleanEmail);
+      setAuthSuccessMsg(
+        `Password reset link sent to ${cleanEmail}. Check your inbox (and spam folder).`
+      );
+    } catch (err) {
+      classifyEmailAuthError(err);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleGoogle = async (loginHint?: string) => {
+    if (!ensureConsentsAccepted()) return;
+    clearFeedback();
     setGoogleBusy(true);
     try {
-      await onGoogleLogin();
+      await onGoogleLogin(loginHint);
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -171,9 +348,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleGoogleRedirect = async () => {
     if (!ensureConsentsAccepted()) return;
-    setFormError('');
-    setGoogleError('');
-    setUnauthorizedHost(null);
+    clearFeedback();
     setGoogleBusy(true);
     try {
       await onGoogleRedirectLogin();
@@ -186,6 +361,32 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       classifyGoogleError(rawMessage, code);
       setGoogleBusy(false);
     }
+  };
+
+  const handlePickSavedAccount = (acct: SavedDeviceAccount) => {
+    clearFeedback();
+    if (acct.providerId === 'google.com') {
+      if (!ensureConsentsAccepted()) {
+        setEmailInput(acct.email || '');
+        return;
+      }
+      void handleGoogle(acct.email || undefined);
+      return;
+    }
+    if (acct.providerId === 'password') {
+      setAuthTab('signin');
+      setEmailInput(acct.email || '');
+      setPasswordInput('');
+      window.setTimeout(() => passwordRef.current?.focus(), 60);
+      return;
+    }
+    setAuthTab('local');
+    setNameInput(acct.displayName || '');
+    window.setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const handleRemoveSavedAccount = (key: string) => {
+    setSavedAccounts(removeSavedAccount(key));
   };
 
   const handleCopyHost = async () => {
@@ -367,10 +568,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </div>
             </section>
 
-            {/* Right Column: Transparent Sign-In Card */}
+            {/* Right Column: Transparent Multi-Account Sign-In Card */}
             <section
               aria-labelledby="ctrl-signin-card-title"
-              className="lg:col-span-5 ctrl-glass rounded-2xl border border-white/12 p-6 sm:p-7 space-y-5"
+              className="lg:col-span-5 ctrl-glass rounded-2xl border border-white/12 p-5 sm:p-6 space-y-4"
             >
               <div>
                 <h2
@@ -379,14 +580,87 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 >
                   Open Your Workspace
                 </h2>
-                <p className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
-                  Authenticate using official Google Sign-In (Firebase Auth) to
-                  sync across devices, or enter a local workspace display name
-                  to explore immediately without an account.
+                <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+                  Sign in to an existing account with email &amp; password, create
+                  a new account, or use Google Sign-In. Multiple accounts are
+                  supported on this device.
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              {/* Saved Accounts on This Device Quick-Switcher (no passwords stored) */}
+              {savedAccounts.length > 0 && (
+                <div className="rounded-xl border border-white/10 bg-[#050B14]/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-slate-300">
+                      Accounts on this device ({savedAccounts.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFeedback();
+                        setAuthTab('signup');
+                        setEmailInput('');
+                        setPasswordInput('');
+                        setConfirmPasswordInput('');
+                        setNameInput('');
+                      }}
+                      className="text-[11px] font-medium text-[#00E5FF] hover:underline cursor-pointer"
+                    >
+                      + Add account
+                    </button>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
+                    {savedAccounts.map((acct) => (
+                      <div
+                        key={acct.key}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#07101F]/90 px-2.5 py-2 hover:border-[#00E5FF]/40 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handlePickSavedAccount(acct)}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          {acct.avatarUrl ? (
+                            <img
+                              src={acct.avatarUrl}
+                              alt=""
+                              className="h-7 w-7 rounded-lg object-cover shrink-0 border border-white/10"
+                            />
+                          ) : (
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/25 text-[#00E5FF]">
+                              <User className="h-3.5 w-3.5" aria-hidden="true" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-white truncate">
+                              {acct.displayName}
+                            </p>
+                            <p className="text-[10px] text-slate-400 truncate">
+                              {acct.email || 'Local workspace'} ·{' '}
+                              {acct.providerId === 'google.com'
+                                ? 'Google'
+                                : acct.providerId === 'password'
+                                  ? 'Email'
+                                  : 'Local'}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${acct.displayName} from this device`}
+                          onClick={() => handleRemoveSavedAccount(acct.key)}
+                          className="p-1 text-slate-500 hover:text-rose-300 cursor-pointer shrink-0"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Dual Required Consent Checkboxes */}
+              <div className="space-y-2">
                 <ConsentCheckbox
                   id="login-permission-check"
                   checked={permissionChecked}
@@ -449,12 +723,336 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 )}
               </div>
 
-              <div className="space-y-2.5">
+              {/* Auth Mode Tabs: Existing Account | Create Account | Local */}
+              <div
+                role="tablist"
+                aria-label="Account sign-in options"
+                className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#050B14]/80 border border-white/10 p-1"
+              >
+                {(
+                  [
+                    { id: 'signin', label: 'Sign In', icon: LogIn },
+                    { id: 'signup', label: 'Create', icon: UserPlus },
+                    { id: 'local', label: 'Local', icon: User },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = authTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setAuthTab(tab.id);
+                        clearFeedback();
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#00E5FF]/20 border border-[#00E5FF]/40 text-[#00E5FF]'
+                          : 'border border-transparent text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Tab 1: Existing Account Login (Email + Password) */}
+              {authTab === 'signin' && (
+                <form onSubmit={handleEmailSignInSubmit} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="ctrl-signin-email"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Gmail / Email Address
+                    </label>
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+                        aria-hidden="true"
+                      />
+                      <input
+                        ref={emailRef}
+                        id="ctrl-signin-email"
+                        type="email"
+                        value={emailInput}
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
+                        placeholder="you@gmail.com"
+                        autoComplete="email"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label
+                        htmlFor="ctrl-signin-password"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => void handleForgotPassword()}
+                        className="text-[11px] text-[#00E5FF] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {resetBusy ? 'Sending...' : 'Forgot password?'}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+                        aria-hidden="true"
+                      />
+                      <input
+                        ref={passwordRef}
+                        id="ctrl-signin-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
+                        placeholder="Enter your CTRL password"
+                        autoComplete="current-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 pl-10 pr-10 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={emailBusy || !permissionChecked || !agreementChecked}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-2.5 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
+                    <span>{emailBusy ? 'Signing in...' : 'Sign In to Existing Account'}</span>
+                  </button>
+                </form>
+              )}
+
+              {/* Tab 2: Create New Account (Multiple Accounts on Same Device) */}
+              {authTab === 'signup' && (
+                <form onSubmit={handleEmailSignUpSubmit} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="ctrl-signup-name"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Display Name
+                    </label>
+                    <input
+                      ref={inputRef}
+                      id="ctrl-signup-name"
+                      type="text"
+                      value={nameInput}
+                      onChange={(e) => {
+                        setNameInput(e.target.value);
+                        if (formError) setFormError('');
+                      }}
+                      placeholder="Your name (e.g. Ali)"
+                      autoComplete="name"
+                      className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ctrl-signup-email"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Gmail / Email Address
+                    </label>
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+                        aria-hidden="true"
+                      />
+                      <input
+                        ref={emailRef}
+                        id="ctrl-signup-email"
+                        type="email"
+                        value={emailInput}
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
+                        placeholder="you@gmail.com"
+                        autoComplete="email"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="ctrl-signup-password"
+                        className="block text-xs font-medium text-slate-300 mb-1"
+                      >
+                        New Password
+                      </label>
+                      <input
+                        ref={passwordRef}
+                        id="ctrl-signup-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
+                        placeholder="Min 6 chars"
+                        autoComplete="new-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="ctrl-signup-confirm"
+                        className="block text-xs font-medium text-slate-300 mb-1"
+                      >
+                        Confirm Password
+                      </label>
+                      <input
+                        id="ctrl-signup-confirm"
+                        type={showPassword ? 'text' : 'password'}
+                        value={confirmPasswordInput}
+                        onChange={(e) => {
+                          setConfirmPasswordInput(e.target.value);
+                          if (formError) setFormError('');
+                        }}
+                        placeholder="Repeat password"
+                        autoComplete="new-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{showPassword ? 'Hide passwords' : 'Show passwords'}</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={emailBusy || !permissionChecked || !agreementChecked}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-2.5 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    <span>{emailBusy ? 'Creating account...' : 'Create New CTRL Account'}</span>
+                  </button>
+                </form>
+              )}
+
+              {/* Tab 3: Local Workspace Session */}
+              {authTab === 'local' && (
+                <form onSubmit={handleSubmit} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="ctrl-username-input"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Display Name (device-local, no password)
+                    </label>
+                    <input
+                      ref={inputRef}
+                      id="ctrl-username-input"
+                      type="text"
+                      value={nameInput}
+                      onChange={(e) => {
+                        setNameInput(e.target.value);
+                        if (formError) setFormError('');
+                      }}
+                      placeholder="Enter your name (e.g. Alex)"
+                      autoComplete="name"
+                      className="w-full rounded-xl bg-[#07101F] border border-white/12 px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!permissionChecked || !agreementChecked}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-2.5 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Open Local Workspace</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </form>
+              )}
+
+              {authSuccessMsg && (
+                <p
+                  className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-200 leading-relaxed"
+                  role="status"
+                >
+                  {authSuccessMsg}
+                </p>
+              )}
+
+              {formError && (
+                <div
+                  className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2 leading-relaxed"
+                  role="alert"
+                >
+                  <p>{formError}</p>
+                  {emailAuthDisabled && (
+                    <a
+                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#00E5FF] hover:underline"
+                    >
+                      <span>Enable Email/Password in Firebase Console</span>
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-white/10" />
+                <span className="mx-3 shrink-0 text-[11px] text-slate-500">
+                  or continue with Google
+                </span>
+                <div className="flex-grow border-t border-white/10" />
+              </div>
+
+              <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={handleGoogle}
+                  onClick={() => void handleGoogle()}
                   disabled={googleBusy || !permissionChecked || !agreementChecked}
-                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 cursor-pointer whitespace-nowrap"
                 >
                   <ShieldCheck className="h-4 w-4 text-[#050B14]" aria-hidden="true" />
                   <span>{googleBusy ? 'Signing in...' : 'Sign in with Google'}</span>
@@ -464,7 +1062,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   type="button"
                   onClick={() => void handleGoogleRedirect()}
                   disabled={googleBusy || !permissionChecked || !agreementChecked}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-4 py-2.5 text-xs font-medium text-slate-300 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-45 transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#07101F] px-4 py-2 text-xs font-medium text-slate-300 hover:border-[#00E5FF]/45 hover:text-[#00E5FF] disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Mobile Browser? Use Google Redirect Sign-In</span>
@@ -531,54 +1129,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               )}
 
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-white/10" />
-                <span className="mx-3 shrink-0 text-xs text-slate-500">
-                  or start a local workspace session
-                </span>
-                <div className="flex-grow border-t border-white/10" />
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="ctrl-username-input"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
-                  >
-                    Display Name (no password required)
-                  </label>
-                  <input
-                    ref={inputRef}
-                    id="ctrl-username-input"
-                    type="text"
-                    value={nameInput}
-                    onChange={(e) => {
-                      setNameInput(e.target.value);
-                      if (formError) setFormError('');
-                    }}
-                    placeholder="Enter your name (e.g. Alex)"
-                    autoComplete="name"
-                    className="w-full rounded-xl bg-[#07101F] border border-white/12 px-4 py-3 text-base text-white placeholder-slate-500 outline-none transition-colors focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20"
-                  />
-                  {formError && (
-                    <p className="mt-2 text-xs text-rose-400" role="alert">
-                      {formError}
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!permissionChecked || !agreementChecked}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#7B61FF] px-5 py-3 text-sm font-semibold text-[#050B14] transition-opacity hover:opacity-95 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] cursor-pointer whitespace-nowrap"
-                >
-                  <span>Open Local Workspace</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </form>
-
               <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-white/8">
-                By continuing, you agree to our{' '}
+                Passwords are handled directly by Firebase Authentication and are
+                never saved in this browser. Read our{' '}
                 <button
                   type="button"
                   onClick={() => navigatePublicView('terms')}
@@ -594,7 +1147,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 >
                   Privacy Policy
                 </button>
-                . CTRL never asks for external passwords on this form.
+                .
               </p>
             </section>
           </div>
