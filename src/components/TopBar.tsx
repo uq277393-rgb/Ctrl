@@ -55,6 +55,7 @@ interface TopBarProps {
   onCommandSearch: (query: string) => void;
   onSelectSearchCandidate: (candidate: TopSearchCandidate) => void;
   onGoogleLogin: () => Promise<void>;
+  onOpenAccountInfo: () => void;
   onOpenProfileSettings: () => void;
   onLogout: () => void;
   onLogoClick: () => void;
@@ -75,6 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCommandSearch,
   onSelectSearchCandidate,
   onGoogleLogin,
+  onOpenAccountInfo,
   onOpenProfileSettings,
   onLogout,
   onLogoClick,
@@ -388,6 +390,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                   })}
                 </div>
               </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAccountInfo();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-100 transition-colors hover:bg-white/8 hover:text-[#00E5FF] cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+                <span>Account Info</span>
+              </button>
 
               <button
                 type="button"

@@ -14,6 +14,12 @@ import {
   Smartphone,
   Lock,
   KeyRound,
+  Mail,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import type { DetectedDeviceMode, DeviceModePreference } from '../types';
 import {
@@ -32,10 +38,20 @@ import {
   type WallpaperCategory,
 } from '../data/stockWallpapers';
 
+export type ProfileModalTab =
+  | 'account-info'
+  | 'profile'
+  | 'security-pin'
+  | 'stock'
+  | 'gallery';
+
 interface ProfileSettingsModalProps {
   open: boolean;
+  initialTab?: ProfileModalTab;
   displayName: string;
   userEmail: string | null;
+  accountProviderId: 'password' | 'google.com' | 'local';
+  isEmailVerified: boolean;
   avatarUrl: string | null;
   wallpaper: UserWallpaperConfig;
   modePreference: DeviceModePreference;
@@ -50,12 +66,20 @@ interface ProfileSettingsModalProps {
   onSaveDisplayName: (nextName: string) => void;
   onSaveAvatarUrl: (nextUrl: string | null) => void;
   onSaveWallpaper: (nextWallpaper: UserWallpaperConfig) => void;
+  onChangeEmail: (currentPassword: string, newEmail: string) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  onSendPasswordReset: (email: string) => Promise<void>;
+  onResendVerification: () => Promise<void>;
+  onRefreshVerification: () => Promise<void>;
 }
 
 export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   open,
+  initialTab = 'account-info',
   displayName,
   userEmail,
+  accountProviderId,
+  isEmailVerified,
   avatarUrl,
   wallpaper,
   modePreference,
@@ -70,9 +94,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onSaveDisplayName,
   onSaveAvatarUrl,
   onSaveWallpaper,
+  onChangeEmail,
+  onChangePassword,
+  onSendPasswordReset,
+  onResendVerification,
+  onRefreshVerification,
 }) => {
   const [nameDraft, setNameDraft] = useState(displayName);
-  const [activeTab, setActiveTab] = useState<'profile' | 'security-pin' | 'stock' | 'gallery'>('profile');
+  const [activeTab, setActiveTab] = useState<ProfileModalTab>(initialTab);
   const [pinLenDraft, setPinLenDraft] = useState<4 | 6>(pinConfig?.pinLength || 4);
   const [currentPinDraft, setCurrentPinDraft] = useState('');
   const [newPinDraft, setNewPinDraft] = useState('');
@@ -81,6 +110,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     pinConfig?.autoLockMinutes ?? 0
   );
   const [savingPin, setSavingPin] = useState(false);
+
+  // Account Info inline editors (passwords are never stored or displayed)
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [newEmailDraft, setNewEmailDraft] = useState('');
+  const [emailCurrentPw, setEmailCurrentPw] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
+
+  const [editingPassword, setEditingPassword] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [showPwFields, setShowPwFields] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
   const [selectedCategory, setSelectedCategory] = useState<WallpaperCategory>('All');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -92,16 +136,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
   React.useEffect(() => {
     if (open) {
+      setActiveTab(initialTab);
       setNameDraft(displayName);
       setPinLenDraft(pinConfig?.pinLength || 4);
       setPinTimeoutDraft(pinConfig?.autoLockMinutes ?? 0);
       setCurrentPinDraft('');
       setNewPinDraft('');
       setConfirmPinDraft('');
+      setEditingEmail(false);
+      setNewEmailDraft('');
+      setEmailCurrentPw('');
+      setEditingPassword(false);
+      setPwCurrent('');
+      setPwNew('');
+      setPwConfirm('');
+      setShowPwFields(false);
       setErrorMsg('');
       setStatusMsg('');
     }
-  }, [open, displayName, pinConfig?.pinLength, pinConfig?.autoLockMinutes]);
+  }, [open, initialTab, displayName, pinConfig?.pinLength, pinConfig?.autoLockMinutes]);
 
   const filteredWallpapers = useMemo(() => {
     if (selectedCategory === 'All') return STOCK_WALLPAPERS;
@@ -227,7 +280,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         <div className="flex items-center gap-2 px-5 pt-3.5 pb-2 border-b border-white/8 bg-[#050B14]/50 overflow-x-auto shrink-0">
           {(
             [
-              { id: 'profile', label: 'Profile & Name', icon: <User className="h-3.5 w-3.5" /> },
+              { id: 'account-info', label: 'Account Info', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+              { id: 'profile', label: 'Profile & Photo', icon: <User className="h-3.5 w-3.5" /> },
               {
                 id: 'security-pin',
                 label: pinConfig?.enabled ? 'Security PIN (ON)' : 'Security PIN',
@@ -281,6 +335,497 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {activeTab === 'account-info' && (
+            <div className="space-y-4">
+              {/* Photo + Display Name Overview Card */}
+              <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#050B14]/75 p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="relative shrink-0 self-center sm:self-auto">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName}
+                      className="h-20 w-20 rounded-2xl object-cover border-2 border-[#00E5FF]/45"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-[#00E5FF]/20 to-[#7B61FF]/25 border-2 border-white/15 text-[#00E5FF]">
+                      <User className="h-9 w-9" aria-hidden="true" />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label="Change profile picture"
+                    className="absolute -bottom-1.5 -right-1.5 flex h-8 w-8 items-center justify-center rounded-xl bg-[#00E5FF] text-[#050B14] shadow-md hover:opacity-90 cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleAvatarPicked(e)}
+                    className="hidden"
+                  />
+                </div>
+
+                <form onSubmit={handleSaveName} className="flex-1 space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="acct-info-name-input"
+                      className="text-xs font-semibold text-slate-200"
+                    >
+                      Display Name
+                    </label>
+                    <span className="rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2 py-0.5 text-[10px] font-mono text-[#00E5FF]">
+                      {accountProviderId === 'google.com'
+                        ? 'Google Sign-In'
+                        : accountProviderId === 'password'
+                          ? 'Email & Password'
+                          : 'Local Workspace'}
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="acct-info-name-input"
+                      type="text"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      maxLength={48}
+                      placeholder="Enter your name"
+                      className="flex-1 rounded-xl bg-[#07101F] border border-white/12 px-3.5 py-2 text-sm text-white outline-none focus:border-[#00E5FF]"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] hover:opacity-90 cursor-pointer shrink-0"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Save Name</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="text-[11px] font-medium text-[#00E5FF] hover:underline cursor-pointer"
+                    >
+                      {uploadingAvatar ? 'Uploading...' : 'Change Photo'}
+                    </button>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveAvatarUrl(null);
+                          flash('Profile photo removed.');
+                        }}
+                        className="text-[11px] text-rose-300 hover:underline cursor-pointer"
+                      >
+                        Remove Photo
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              {/* Gmail / Email Row (Editable with Re-Authentication for Email Accounts) */}
+              <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 text-[#00E5FF]">
+                      <Mail className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white">Gmail / Email Address</p>
+                      <p className="text-xs font-mono text-[#00E5FF] truncate mt-0.5">
+                        {userEmail || 'Not linked (Local workspace)'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {!userEmail
+                          ? 'Sign in with Gmail or create an Email/Password account to link an email.'
+                          : isEmailVerified
+                            ? 'Verified email · Cloud Sync enabled.'
+                            : 'Pending verification · Verify inbox link to turn on Cloud Sync.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {userEmail && !isEmailVerified && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={verifyBusy}
+                          onClick={async () => {
+                            setVerifyBusy(true);
+                            setErrorMsg('');
+                            try {
+                              await onResendVerification();
+                              flash('Verification link sent to your inbox.');
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'Could not send verification link.'
+                              );
+                            } finally {
+                              setVerifyBusy(false);
+                            }
+                          }}
+                          className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+                        >
+                          Verify Now
+                        </button>
+                        <button
+                          type="button"
+                          disabled={verifyBusy}
+                          onClick={async () => {
+                            setVerifyBusy(true);
+                            setErrorMsg('');
+                            try {
+                              await onRefreshVerification();
+                            } finally {
+                              setVerifyBusy(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-slate-200 hover:bg-white/10 cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                          <span>Refresh</span>
+                        </button>
+                      </>
+                    )}
+                    {accountProviderId === 'password' && userEmail && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEmail((v) => !v);
+                          setNewEmailDraft(userEmail);
+                          setEmailCurrentPw('');
+                          setErrorMsg('');
+                        }}
+                        className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/12 px-3 py-1.5 text-xs font-medium text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
+                      >
+                        {editingEmail ? 'Cancel' : 'Edit Gmail'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {accountProviderId === 'google.com' && (
+                  <p className="text-[11px] text-slate-400 border-t border-white/8 pt-2.5">
+                    This Gmail is managed directly by your Google Sign-In account. Use Switch / Add Account in the menu to connect a different Gmail.
+                  </p>
+                )}
+
+                {editingEmail && accountProviderId === 'password' && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setErrorMsg('');
+                      const cleanNew = newEmailDraft.trim().toLowerCase();
+                      if (!cleanNew || !cleanNew.includes('@')) {
+                        setErrorMsg('Please enter a valid new Gmail / email address.');
+                        return;
+                      }
+                      if (!emailCurrentPw) {
+                        setErrorMsg('Enter your current password to confirm this email change.');
+                        return;
+                      }
+                      setSavingEmail(true);
+                      try {
+                        await onChangeEmail(emailCurrentPw, cleanNew);
+                        setEditingEmail(false);
+                        setEmailCurrentPw('');
+                        flash(
+                          `Confirmation link sent to ${cleanNew}. Open it to finish switching your email.`
+                        );
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : String(err || '');
+                        if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
+                          setErrorMsg('Current password is incorrect.');
+                        } else if (msg.includes('email-already-in-use')) {
+                          setErrorMsg('That email is already registered to another account.');
+                        } else if (msg.includes('invalid-email')) {
+                          setErrorMsg('Please enter a valid email address.');
+                        } else {
+                          setErrorMsg(msg || 'Could not start email update.');
+                        }
+                      } finally {
+                        setSavingEmail(false);
+                      }
+                    }}
+                    className="border-t border-white/10 pt-3 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  >
+                    <div>
+                      <label htmlFor="acct-new-email" className="block text-[11px] text-slate-400 mb-1">
+                        New Gmail / Email
+                      </label>
+                      <input
+                        id="acct-new-email"
+                        type="email"
+                        value={newEmailDraft}
+                        onChange={(e) => setNewEmailDraft(e.target.value)}
+                        placeholder="newemail@gmail.com"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3 py-2 text-xs text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="acct-email-pw" className="block text-[11px] text-slate-400 mb-1">
+                        Current Password (Required)
+                      </label>
+                      <input
+                        id="acct-email-pw"
+                        type="password"
+                        value={emailCurrentPw}
+                        onChange={(e) => setEmailCurrentPw(e.target.value)}
+                        placeholder="Confirm current password"
+                        autoComplete="current-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3 py-2 text-xs text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingEmail}
+                        className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingEmail ? 'Sending link...' : 'Send Email Change Link'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Password Row (Never reveals plaintext — editable via re-auth or reset link) */}
+              <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#7B61FF]/15 border border-[#7B61FF]/35 text-[#a78bfa]">
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-white">Account Password</p>
+                      <p className="text-xs font-mono text-slate-300 mt-0.5 tracking-widest">
+                        {accountProviderId === 'password'
+                          ? '••••••••••'
+                          : accountProviderId === 'google.com'
+                            ? 'Managed by Google'
+                            : 'Not set (Local mode)'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {accountProviderId === 'password'
+                          ? 'Protected & hashed by Firebase Auth — actual password cannot be displayed for security.'
+                          : accountProviderId === 'google.com'
+                            ? 'You sign in via Google, so CTRL never sees or stores your Google password.'
+                            : 'Switch to Create Account on the login screen to protect your account with a password.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {accountProviderId === 'password' && (
+                      <>
+                        {userEmail && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setErrorMsg('');
+                              try {
+                                await onSendPasswordReset(userEmail);
+                                flash(`Password reset link sent to ${userEmail}.`);
+                              } catch (err) {
+                                setErrorMsg(
+                                  err instanceof Error ? err.message : 'Could not send reset email.'
+                                );
+                              }
+                            }}
+                            className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-slate-200 hover:bg-white/10 cursor-pointer"
+                          >
+                            Reset Link
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPassword((v) => !v);
+                            setPwCurrent('');
+                            setPwNew('');
+                            setPwConfirm('');
+                            setErrorMsg('');
+                          }}
+                          className="rounded-xl border border-[#7B61FF]/45 bg-[#7B61FF]/15 px-3 py-1.5 text-xs font-medium text-[#c4b5fd] hover:bg-[#7B61FF]/25 cursor-pointer"
+                        >
+                          {editingPassword ? 'Cancel' : 'Change Password'}
+                        </button>
+                      </>
+                    )}
+                    {accountProviderId === 'google.com' && (
+                      <a
+                        href="https://myaccount.google.com/security"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:text-[#00E5FF]"
+                      >
+                        <span>Google Security</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {editingPassword && accountProviderId === 'password' && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setErrorMsg('');
+                      if (!pwCurrent) {
+                        setErrorMsg('Enter your current password first.');
+                        return;
+                      }
+                      if (pwNew.length < 6) {
+                        setErrorMsg('New password must be at least 6 characters long.');
+                        return;
+                      }
+                      if (pwNew !== pwConfirm) {
+                        setErrorMsg('New password and confirmation do not match.');
+                        return;
+                      }
+                      setSavingPassword(true);
+                      try {
+                        await onChangePassword(pwCurrent, pwNew);
+                        setEditingPassword(false);
+                        setPwCurrent('');
+                        setPwNew('');
+                        setPwConfirm('');
+                        flash('Account password updated successfully.');
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : String(err || '');
+                        if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
+                          setErrorMsg('Current password is incorrect.');
+                        } else if (msg.includes('weak-password')) {
+                          setErrorMsg('New password is too weak. Choose a stronger password.');
+                        } else {
+                          setErrorMsg(msg || 'Could not update password.');
+                        }
+                      } finally {
+                        setSavingPassword(false);
+                      }
+                    }}
+                    className="border-t border-white/10 pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3"
+                  >
+                    <div>
+                      <label htmlFor="acct-cur-pw" className="block text-[11px] text-slate-400 mb-1">
+                        Current Password
+                      </label>
+                      <input
+                        id="acct-cur-pw"
+                        type={showPwFields ? 'text' : 'password'}
+                        value={pwCurrent}
+                        onChange={(e) => setPwCurrent(e.target.value)}
+                        placeholder="Current password"
+                        autoComplete="current-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3 py-2 text-xs text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="acct-new-pw" className="block text-[11px] text-slate-400 mb-1">
+                        New Password
+                      </label>
+                      <input
+                        id="acct-new-pw"
+                        type={showPwFields ? 'text' : 'password'}
+                        value={pwNew}
+                        onChange={(e) => setPwNew(e.target.value)}
+                        placeholder="Min 6 chars"
+                        autoComplete="new-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3 py-2 text-xs text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="acct-cfm-pw" className="block text-[11px] text-slate-400 mb-1">
+                        Confirm Password
+                      </label>
+                      <input
+                        id="acct-cfm-pw"
+                        type={showPwFields ? 'text' : 'password'}
+                        value={pwConfirm}
+                        onChange={(e) => setPwConfirm(e.target.value)}
+                        placeholder="Repeat new password"
+                        autoComplete="new-password"
+                        className="w-full rounded-xl bg-[#07101F] border border-white/12 px-3 py-2 text-xs text-white outline-none focus:border-[#00E5FF]"
+                      />
+                    </div>
+                    <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowPwFields((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showPwFields ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>{showPwFields ? 'Hide' : 'Show'} typed passwords</span>
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingPassword}
+                        className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingPassword ? 'Updating...' : 'Save New Password'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* App Entry Security PIN Row (Masked status — opens Security PIN tab to edit/remove) */}
+              <div className="rounded-2xl border border-white/10 bg-[#050B14]/70 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-300">
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold text-white">App Entry Security PIN</p>
+                    <p className="text-xs font-mono text-amber-200 mt-0.5 tracking-widest">
+                      {pinConfig?.enabled
+                        ? `${'•'.repeat(pinConfig.pinLength)} (${pinConfig.pinLength}-digit active)`
+                        : 'Not set yet'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {pinConfig?.enabled
+                        ? `Stored as a salted SHA-256 hash — exact digits are hidden for safety. Auto-lock: ${
+                            pinConfig.autoLockMinutes === 0
+                              ? 'On Re-open'
+                              : `After ${pinConfig.autoLockMinutes} min`
+                          }.`
+                        : 'Set a 4 or 6 digit PIN so CTRL asks for it every time the app re-opens.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {pinConfig?.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onLockNow();
+                      }}
+                      className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
+                    >
+                      Lock Now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('security-pin')}
+                    className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+                  >
+                    {pinConfig?.enabled ? 'Change / Remove PIN' : 'Set Security PIN'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'profile' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
               {/* Avatar Card */}

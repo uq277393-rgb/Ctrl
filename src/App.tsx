@@ -8,6 +8,10 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  verifyBeforeUpdateEmail,
   getRedirectResult,
   signOut,
   type User,
@@ -101,7 +105,10 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { HelpCenterPage } from './components/HelpCenterPage';
 import { AppUpdateModal } from './components/AppUpdateModal';
-import { ProfileSettingsModal } from './components/ProfileSettingsModal';
+import {
+  ProfileSettingsModal,
+  type ProfileModalTab,
+} from './components/ProfileSettingsModal';
 import { ConnectionRequestPopup } from './components/ConnectionRequestPopup';
 import { AppPinLockScreen } from './components/AppPinLockScreen';
 import {
@@ -283,6 +290,8 @@ export default function App() {
     [wallpaperConfig]
   );
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalTab, setProfileModalTab] =
+    useState<ProfileModalTab>('account-info');
   const [tasks, setTasks] = useLocalStorage<TaskItem[]>('ctrl_tasks', []);
   const [notes, setNotes] = useLocalStorage<QuickNote[]>('ctrl_notes', []);
   const [projects, setProjects] = useLocalStorage<ProjectItem[]>(
@@ -899,6 +908,67 @@ export default function App() {
   const handlePasswordReset = useCallback(async (email: string) => {
     await sendPasswordResetEmail(auth, email);
   }, []);
+
+  const handleChangeAccountEmail = useCallback(
+    async (currentPassword: string, newEmail: string) => {
+      if (!firebaseUser || !firebaseUser.email) {
+        throw new Error('No email/password account is signed in.');
+      }
+      const cred = EmailAuthProvider.credential(
+        firebaseUser.email,
+        currentPassword
+      );
+      await reauthenticateWithCredential(firebaseUser, cred);
+      await verifyBeforeUpdateEmail(firebaseUser, newEmail);
+      appendAuditLog(
+        'Security',
+        'Requested account email change',
+        newEmail
+      );
+    },
+    [firebaseUser, appendAuditLog]
+  );
+
+  const handleChangeAccountPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!firebaseUser || !firebaseUser.email) {
+        throw new Error('No email/password account is signed in.');
+      }
+      const cred = EmailAuthProvider.credential(
+        firebaseUser.email,
+        currentPassword
+      );
+      await reauthenticateWithCredential(firebaseUser, cred);
+      await updatePassword(firebaseUser, newPassword);
+      appendAuditLog(
+        'Security',
+        'Updated account password',
+        firebaseUser.email
+      );
+    },
+    [firebaseUser, appendAuditLog]
+  );
+
+  const handleSaveProfileDisplayName = useCallback(
+    (next: string) => {
+      setUserName(next);
+      if (firebaseUser) {
+        void updateProfile(firebaseUser, { displayName: next }).catch(() => {});
+      }
+      upsertSavedAccount({
+        uid: firebaseUser?.uid || null,
+        email: firebaseUser?.email || null,
+        displayName: next,
+        providerId: normalizeProviderId(
+          firebaseUser?.providerData?.[0]?.providerId,
+          Boolean(firebaseUser)
+        ),
+        avatarUrl,
+      });
+      appendAuditLog('Core', 'Updated profile display name', next);
+    },
+    [firebaseUser, avatarUrl, setUserName, appendAuditLog]
+  );
 
   const handleResendVerificationEmail = useCallback(async () => {
     if (!firebaseUser || firebaseUser.emailVerified) return;
@@ -3025,7 +3095,14 @@ export default function App() {
         searchCandidates={searchCandidates}
         onCommandSearch={handleCommandSearch}
         onSelectSearchCandidate={handleSelectSearchCandidate}
-        onOpenProfileSettings={() => setProfileModalOpen(true)}
+        onOpenAccountInfo={() => {
+          setProfileModalTab('account-info');
+          setProfileModalOpen(true);
+        }}
+        onOpenProfileSettings={() => {
+          setProfileModalTab('profile');
+          setProfileModalOpen(true);
+        }}
         onGoogleLogin={async () => {
           try {
             await handleGoogleLogin();
@@ -3600,11 +3677,17 @@ export default function App() {
         onSkip={skipUpdate}
       />
 
-      {/* Profile & Wallpaper Studio */}
+      {/* Account Info, Profile & Wallpaper Studio */}
       <ProfileSettingsModal
         open={profileModalOpen}
+        initialTab={profileModalTab}
         displayName={userName || firebaseUser?.displayName || 'Operator'}
         userEmail={firebaseUser?.email || null}
+        accountProviderId={normalizeProviderId(
+          firebaseUser?.providerData?.[0]?.providerId,
+          Boolean(firebaseUser)
+        )}
+        isEmailVerified={Boolean(firebaseUser?.emailVerified)}
         avatarUrl={avatarUrl}
         wallpaper={wallpaperConfig}
         modePreference={modePreference}
@@ -3616,12 +3699,19 @@ export default function App() {
         onRemovePin={handleRemoveAppPin}
         onLockNow={handleLockAppNow}
         onClose={() => setProfileModalOpen(false)}
-        onSaveDisplayName={(next) => {
-          setUserName(next);
-          appendAuditLog('Core', 'Updated profile display name', next);
-        }}
+        onSaveDisplayName={handleSaveProfileDisplayName}
         onSaveAvatarUrl={(nextUrl) => {
           setAvatarUrl(nextUrl);
+          upsertSavedAccount({
+            uid: firebaseUser?.uid || null,
+            email: firebaseUser?.email || null,
+            displayName: userName || firebaseUser?.displayName || 'Operator',
+            providerId: normalizeProviderId(
+              firebaseUser?.providerData?.[0]?.providerId,
+              Boolean(firebaseUser)
+            ),
+            avatarUrl: nextUrl,
+          });
           appendAuditLog(
             'Core',
             nextUrl ? 'Updated profile photo' : 'Removed profile photo',
@@ -3631,6 +3721,11 @@ export default function App() {
         onSaveWallpaper={(nextWp) => {
           setWallpaperConfig(nextWp);
         }}
+        onChangeEmail={handleChangeAccountEmail}
+        onChangePassword={handleChangeAccountPassword}
+        onSendPasswordReset={handlePasswordReset}
+        onResendVerification={handleResendVerificationEmail}
+        onRefreshVerification={handleRefreshVerification}
       />
 
       {/* Same-Account Connection Confirmation Popup */}
