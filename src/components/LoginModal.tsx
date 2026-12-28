@@ -21,16 +21,26 @@ import {
   LogIn,
   X,
   User,
+  Radio,
+  Laptop,
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import { ConsentCheckbox } from './ConsentCheckbox';
+import { GUIDE_PAGES, GUIDE_PAGE_LIST, type GuidePageData } from '../data/guidePages';
 import {
   readSavedAccounts,
   removeSavedAccount,
   type SavedDeviceAccount,
 } from '../utils/savedAccounts';
 
-export type PublicPageView = 'home' | 'about' | 'privacy' | 'terms';
+export type PublicPageView =
+  | 'home'
+  | 'about'
+  | 'privacy'
+  | 'terms'
+  | 'iot-control'
+  | 'automation-webhooks'
+  | 'remote-device-control';
 type AuthTabMode = 'signin' | 'signup' | 'local';
 
 interface LoginModalProps {
@@ -53,7 +63,65 @@ function detectInitialPublicView(): PublicPageView {
   if (p === '/privacy') return 'privacy';
   if (p === '/terms') return 'terms';
   if (p === '/about') return 'about';
+  if (p === '/iot-control') return 'iot-control';
+  if (p === '/automation-webhooks') return 'automation-webhooks';
+  if (p === '/remote-device-control') return 'remote-device-control';
   return 'home';
+}
+
+const PUBLIC_SEO_MAP: Record<Exclude<PublicPageView, GuidePageData['id']>, { path: string; title: string; description: string }> = {
+  home: {
+    path: '/',
+    title: 'Ctrl - Control Panel & Developer Workspace',
+    description:
+      'Organize projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and run webhook automations in Ctrl Control Panel.',
+  },
+  about: {
+    path: '/about',
+    title: 'About Ctrl - Control Panel & Platform Overview',
+    description:
+      'Learn how Ctrl provides an owner-authorized developer workspace for tasks, Web-SSH operations, IoT telemetry, and scheduled webhook workflows.',
+  },
+  privacy: {
+    path: '/privacy',
+    title: 'Privacy Policy | Ctrl - Control Panel',
+    description:
+      'Read how Ctrl protects user accounts via Firebase Authentication, browser-local AES-256-GCM encryption, and explicit owner-consented pairing.',
+  },
+  terms: {
+    path: '/terms',
+    title: 'Terms of Service | Ctrl - Control Panel',
+    description:
+      'Review the Terms of Service for Ctrl covering authorized server access, account security, backup exports, and responsible platform usage.',
+  },
+};
+
+function syncDocumentSeo(view: PublicPageView) {
+  if (typeof document === 'undefined') return;
+  const isGuide = view in GUIDE_PAGES;
+  const meta = isGuide
+    ? GUIDE_PAGES[view as GuidePageData['id']]
+    : PUBLIC_SEO_MAP[view as Exclude<PublicPageView, GuidePageData['id']>];
+  const canonicalUrl = `https://ctrl.uq277393.workers.dev${meta.path}`;
+  document.title = meta.title;
+
+  const setMeta = (selector: string, attr: string, value: string, createAttrs?: Record<string, string>) => {
+    let el = document.querySelector(selector);
+    if (!el && createAttrs) {
+      el = document.createElement(selector.startsWith('link') ? 'link' : 'meta');
+      Object.entries(createAttrs).forEach(([k, v]) => el!.setAttribute(k, v));
+      document.head.appendChild(el);
+    }
+    if (el) el.setAttribute(attr, value);
+  };
+
+  setMeta('meta[name="description"]', 'content', meta.description, { name: 'description' });
+  setMeta('link[rel="canonical"]', 'href', canonicalUrl, { rel: 'canonical' });
+  setMeta('meta[property="og:title"]', 'content', meta.title, { property: 'og:title' });
+  setMeta('meta[property="og:description"]', 'content', meta.description, { property: 'og:description' });
+  setMeta('meta[property="og:url"]', 'content', canonicalUrl, { property: 'og:url' });
+  setMeta('meta[name="twitter:title"]', 'content', meta.title, { name: 'twitter:title' });
+  setMeta('meta[name="twitter:description"]', 'content', meta.description, { name: 'twitter:description' });
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -116,6 +184,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
+
+  useEffect(() => {
+    syncDocumentSeo(publicView);
+  }, [publicView]);
 
   useEffect(() => {
     const onPop = () => {
@@ -1287,6 +1359,92 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           </article>
         )}
+        {publicView in GUIDE_PAGES && (() => {
+          const guide = GUIDE_PAGES[publicView as GuidePageData['id']];
+          const IconComp =
+            guide.id === 'iot-control'
+              ? Radio
+              : guide.id === 'automation-webhooks'
+                ? Workflow
+                : Laptop;
+          const iconColor =
+            guide.accent === 'cyan'
+              ? 'text-[#00E5FF]'
+              : guide.accent === 'violet'
+                ? 'text-[#7B61FF]'
+                : 'text-emerald-400';
+          const badgeClasses =
+            guide.accent === 'cyan'
+              ? 'bg-[#00E5FF]/15 border-[#00E5FF]/35 text-[#00E5FF]'
+              : guide.accent === 'violet'
+                ? 'bg-[#7B61FF]/15 border-[#7B61FF]/35 text-[#B4A6FF]'
+                : 'bg-emerald-400/15 border-emerald-400/35 text-emerald-300';
+          return (
+            <article className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 max-w-4xl mx-auto space-y-5">
+              <div className="space-y-3">
+                <span
+                  className={`inline-block rounded-md border px-2.5 py-0.5 text-[11px] font-mono ${badgeClasses}`}
+                >
+                  {guide.badge}
+                </span>
+                <div className="flex items-center gap-3">
+                  <IconComp className={`h-6 w-6 shrink-0 ${iconColor}`} aria-hidden="true" />
+                  <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+                    {guide.heading}
+                  </h1>
+                </div>
+              </div>
+
+              <p className="text-sm text-slate-300 leading-relaxed">{guide.intro}</p>
+
+              {guide.sections.map((section) => (
+                <section key={section.heading} className="space-y-2.5 pt-1">
+                  <h2 className="text-base font-semibold text-white">{section.heading}</h2>
+                  {section.paragraphs?.map((para, idx) => (
+                    <p key={idx} className="text-sm text-slate-300 leading-relaxed">
+                      {para}
+                    </p>
+                  ))}
+                  {section.bullets && (
+                    <ul className="space-y-2.5 pl-1">
+                      {section.bullets.map((item) => (
+                        <li
+                          key={item.label}
+                          className="rounded-xl border border-white/10 bg-[#07101F] p-3.5 text-sm text-slate-300 leading-relaxed"
+                        >
+                          <strong className="text-white font-semibold">{item.label}: </strong>
+                          {item.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              ))}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => navigatePublicView('home')}
+                  className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] cursor-pointer"
+                >
+                  Back to Overview &amp; Sign In
+                </button>
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  {GUIDE_PAGE_LIST.filter((g) => g.id !== guide.id).map((other) => (
+                    <button
+                      key={other.id}
+                      type="button"
+                      onClick={() => navigatePublicView(other.id)}
+                      className="text-slate-300 hover:text-[#00E5FF] transition-colors cursor-pointer"
+                    >
+                      {other.navLabel} &rarr;
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </article>
+          );
+        })()}
       </main>
 
       {/* Transparent Legal & Publisher Footer */}
@@ -1302,6 +1460,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </a>
           </p>
           <div className="flex flex-wrap items-center gap-4">
+            {GUIDE_PAGE_LIST.map((guide) => (
+              <button
+                key={guide.id}
+                type="button"
+                onClick={() => navigatePublicView(guide.id)}
+                className={`hover:text-[#00E5FF] cursor-pointer ${
+                  publicView === guide.id ? 'text-[#00E5FF]' : ''
+                }`}
+              >
+                {guide.navLabel}
+              </button>
+            ))}
             <button
               type="button"
               onClick={() => navigatePublicView('about')}

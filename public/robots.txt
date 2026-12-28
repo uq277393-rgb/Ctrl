@@ -1,4 +1,3 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /ws
+Sitemap: https://ctrl.uq277393.workers.dev/sitemap.xml

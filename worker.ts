@@ -4512,9 +4512,294 @@ function applySecurityHeaders(response: Response, request: Request): Response {
   });
 }
 
+const SEO_ORIGIN = 'https://ctrl.uq277393.workers.dev';
+const SEO_OG_IMAGE = `${SEO_ORIGIN}/og-card.jpg`;
+const SEO_LASTMOD = '2026-12-28';
+
+interface SeoRouteMeta {
+  path: string;
+  title: string;
+  description: string;
+  heading: string;
+  bodyHtml: string;
+  changefreq: 'weekly' | 'monthly';
+  priority: string;
+}
+
+const SEO_ROUTES: Record<string, SeoRouteMeta> = {
+  '/': {
+    path: '/',
+    title: 'Ctrl - Control Panel & Developer Workspace',
+    description:
+      'Organize projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and run webhook automations in Ctrl Control Panel.',
+    heading: 'Ctrl - Control Panel & Developer Workspace',
+    bodyHtml:
+      '<p>Organize engineering projects, manage authorized Linux servers via Web-SSH, monitor MQTT IoT telemetry, and schedule webhook automations in one browser-based workspace.</p>' +
+      '<ul>' +
+      '<li>Project milestones, daily tasks, and browser-local AES-256-GCM encrypted notes</li>' +
+      '<li>Owner-authorized companion device pairing with explicit 6-digit PIN verification</li>' +
+      '<li>Web-SSH interactive operations console and HTTPS API health checks</li>' +
+      '<li>MQTT IoT sensor telemetry monitoring and scheduled webhook workflows</li>' +
+      '</ul>',
+    changefreq: 'weekly',
+    priority: '1.0',
+  },
+  '/about': {
+    path: '/about',
+    title: 'About Ctrl - Control Panel & Platform Overview',
+    description:
+      'Learn how Ctrl provides an owner-authorized developer workspace for tasks, Web-SSH operations, IoT telemetry, and scheduled webhook workflows.',
+    heading: 'About Ctrl - Control Panel',
+    bodyHtml:
+      '<p>Ctrl is an independent developer productivity and operations web application operated by Zohaib Qureshi (qzohaib489@gmail.com). It brings task planning, project milestones, Web-SSH server administration, MQTT telemetry, and webhook scheduling into one secure workspace.</p>' +
+      '<p>Every paired device, server endpoint, and webhook belongs strictly to the signed-in owner account and requires explicit confirmation and PIN verification.</p>',
+    changefreq: 'monthly',
+    priority: '0.8',
+  },
+  '/privacy': {
+    path: '/privacy',
+    title: 'Privacy Policy | Ctrl - Control Panel',
+    description:
+      'Read how Ctrl protects user accounts via Firebase Authentication, browser-local AES-256-GCM encryption, and explicit owner-consented pairing.',
+    heading: 'Privacy Policy - Ctrl Control Panel',
+    bodyHtml:
+      '<p>When you sign in via Firebase Authentication (Google Sign-In or Email &amp; Password), Ctrl receives your basic account identifier and email solely to authenticate your workspace and isolate your data from other accounts.</p>' +
+      '<p>Sensitive vault entries use browser-local AES-256-GCM encryption. Ctrl does not sell personal information or serve third-party ad trackers. Contact qzohaib489@gmail.com for data deletion requests.</p>',
+    changefreq: 'monthly',
+    priority: '0.7',
+  },
+  '/iot-control': {
+    path: '/iot-control',
+    title: 'Control IoT Devices Online - CTRL',
+    description:
+      'Control IoT devices online with CTRL using live MQTT telemetry, broker status checks, and owner-authorized controls from one secure dashboard.',
+    heading: 'Control IoT Devices Online With CTRL',
+    bodyHtml:
+      '<p>CTRL lets developers, makers, and technical operators monitor and control IoT devices online from a single browser-based workspace. Instead of switching between separate mobile apps, serial monitors, and command-line tools, you can connect your MQTT brokers and authorized endpoints directly inside the CTRL dashboard and manage them securely across desktop and mobile mode.</p>' +
+      '<h2>How IoT Control Works in CTRL</h2>' +
+      '<ul>' +
+      '<li><strong>Configure Your Broker Endpoint:</strong> Open the Integrations and IoT section inside your CTRL workspace to register an authorized MQTT broker over secure WebSockets or HTTPS API endpoints that you own.</li>' +
+      '<li><strong>Subscribe to Live Telemetry Topics:</strong> Add sensor topics such as temperature, humidity, voltage, relay state, or device heartbeat channels. Incoming JSON payloads appear cleanly inside your dashboard in real time so you can inspect status changes instantly.</li>' +
+      '<li><strong>Send Authorized Control Commands:</strong> Publish validated messages back to target device topics to toggle switches, adjust thresholds, trigger status refreshes, or run scheduled maintenance checks without installing extra desktop executables.</li>' +
+      '<li><strong>Monitor Health and Alerts:</strong> Combine IoT telemetry checks with scheduled HTTPS probes and activity logs so offline sensors or unexpected readings are easy to spot and review.</li>' +
+      '</ul>' +
+      '<h2>Security and Owner Verification</h2>' +
+      '<p>Every broker configuration and telemetry stream belongs strictly to your authenticated owner account in CTRL. Sensitive credentials stay protected inside the browser-local AES-256-GCM encrypted vault, and access remains isolated behind Firebase Authentication and your optional App Security PIN. You can disconnect an endpoint, pause telemetry subscriptions, or export a JSON backup of your workspace configuration at any time.</p>' +
+      '<h2>Built for Desktop and Mobile Mode</h2>' +
+      '<p>Because CTRL runs as a responsive Progressive Web App, the same IoT control console works smoothly on a laptop screen in your lab and on your phone while you are away from your desk. Open the workspace anytime to review live states and keep connected hardware running reliably.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/automation-webhooks': {
+    path: '/automation-webhooks',
+    title: 'Automation Webhooks Setup - CTRL',
+    description:
+      'Set up automation webhooks in CTRL to trigger authenticated HTTPS workflows, schedule recurring tasks, and log responses in one web workspace.',
+    heading: 'Automation Webhooks Setup in CTRL',
+    bodyHtml:
+      '<p>Automation webhooks turn repetitive manual tasks into reliable, event-driven workflows. Inside CTRL, you can configure, test, schedule, and inspect authenticated HTTPS webhooks directly from your browser without setting up a separate automation server or maintaining scattered cron scripts for every service integration.</p>' +
+      '<h2>How to Set Up Automation Webhooks in CTRL</h2>' +
+      '<ul>' +
+      '<li><strong>Create a Webhook Rule:</strong> Navigate to the Automation and Webhooks panel inside your CTRL workspace and add a new workflow with a clear name, target HTTPS endpoint URL, and HTTP method such as POST, PUT, or GET.</li>' +
+      '<li><strong>Attach Headers and JSON Payload:</strong> Add custom request headers, bearer tokens, or secret signatures alongside a structured JSON body. CTRL validates payloads cleanly before dispatching requests so connected services receive consistent data every time.</li>' +
+      '<li><strong>Choose Manual, Scheduled, or Event Triggers:</strong> Trigger a webhook instantly with one click for testing, assign a recurring schedule for routine jobs such as daily backups and health checks, or pair it with project tasks and IoT telemetry updates.</li>' +
+      '<li><strong>Review Execution Logs and Responses:</strong> Every webhook run records timestamps, HTTP status codes, and response summaries inside your monitoring view, making it simple to debug failed requests or confirm successful delivery.</li>' +
+      '</ul>' +
+      '<h2>Safe Defaults and Account Isolation</h2>' +
+      '<p>CTRL enforces owner-only access on every configured webhook. API keys and secret notes stay protected with client-side AES-256-GCM encryption inside your browser vault, and each account keeps its own isolated workspace state. Whenever you want to move or archive your automation rules, you can export a complete JSON backup directly from the dashboard.</p>' +
+      '<h2>Works Across Every Device</h2>' +
+      '<p>Manage your automation workflows from a desktop workstation or pause, inspect, and trigger jobs quickly from your mobile browser using the exact same unified CTRL interface. With clear execution logs and instant editing, keeping integrations healthy stays effortless day after day.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/remote-device-control': {
+    path: '/remote-device-control',
+    title: 'Remote Device Control From One Dashboard - CTRL',
+    description:
+      'Manage your own laptop and mobile devices from one CTRL dashboard using owner-initiated pairing, confirmation popups, PIN lock, and instant disconnect.',
+    heading: 'Remote Device Control From One Dashboard',
+    bodyHtml:
+      '<p>Managing your own laptop and phone separately slows down daily engineering work. CTRL brings remote device control into one dashboard so you can link your personal desktop and mobile browser sessions safely, switch between desktop mode and mobile mode automatically, and manage authorized systems without sharing risky public links.</p>' +
+      '<h2>How Remote Device Control Works in CTRL</h2>' +
+      '<ul>' +
+      '<li><strong>Automatic Desktop and Mobile Mode:</strong> When you open CTRL on a computer, it adapts to desktop mode for full console workflows and wide telemetry views. On a phone, it shifts smoothly to mobile mode for fast, touch-friendly monitoring and controls.</li>' +
+      '<li><strong>Owner-Initiated Connection Request:</strong> From your signed-in admin account, select your own registered device and send a pairing request directly inside CTRL. No public link sharing or third-party remote installer is required.</li>' +
+      '<li><strong>Explicit Confirmation Popup and 6-Digit PIN:</strong> On the target device, CTRL displays a clear confirmation popup that must be accepted manually before pairing activates. Connections are additionally protected by a time-limited 6-digit verification PIN and your personal App Security PIN.</li>' +
+      '<li><strong>Live Control and Instant Disconnect:</strong> Once verified, you can inspect device status, review logs, open authorized Web-SSH sessions, or trigger approved workspace actions from one dashboard. Both desktop and mobile views include immediate lock and disconnect controls to end access at any instant.</li>' +
+      '</ul>' +
+      '<h2>Built Around Consent and Privacy</h2>' +
+      '<p>CTRL is designed strictly for devices and servers you own or have explicit written permission to manage. Every session belongs solely to the authenticated owner account, isolated by Firebase Authentication rules and browser-local encryption, with zero third-party ad tracking or hidden background agents.</p>' +
+      '<h2>Ready Anywhere You Work</h2>' +
+      '<p>Whether you are checking a paired workstation from your phone on the go or switching back to your desk, CTRL keeps your device status, security controls, and workspace tools synced together inside one clean dashboard.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/terms': {
+    path: '/terms',
+    title: 'Terms of Service | Ctrl - Control Panel',
+    description:
+      'Review the Terms of Service for Ctrl covering authorized server access, account security, backup exports, and responsible platform usage.',
+    heading: 'Terms of Service - Ctrl Control Panel',
+    bodyHtml:
+      '<p>Ctrl may only be used on devices, servers, MQTT brokers, and webhooks that you own or have explicit written authorization to administer. Unauthorized monitoring, phishing, or credential misuse is strictly prohibited.</p>' +
+      '<p>You may export a JSON backup of your workspace data at any time. Publisher contact: qzohaib489@gmail.com.</p>',
+    changefreq: 'monthly',
+    priority: '0.7',
+  },
+};
+
+function normalizeSeoPath(pathname: string): string {
+  const cleaned = (pathname || '/').replace(/\/+$/, '');
+  return cleaned ? cleaned.toLowerCase() : '/';
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getSeoMetaForPath(pathname: string): SeoRouteMeta {
+  const norm = normalizeSeoPath(pathname);
+  const matched = SEO_ROUTES[norm];
+  if (matched) return matched;
+  return {
+    path: norm,
+    title: 'Ctrl - Control Panel',
+    description:
+      'Ctrl Control Panel is a browser-based developer workspace for projects, authorized server operations, IoT telemetry, and automation.',
+    heading: 'Ctrl - Control Panel',
+    bodyHtml:
+      '<p>Open Ctrl Control Panel to organize projects, manage authorized servers, monitor IoT telemetry, and run automated workflows securely from your browser.</p>',
+    changefreq: 'monthly',
+    priority: '0.5',
+  };
+}
+
+function buildRobotsTxt(): string {
+  return [
+    'User-agent: *',
+    'Allow: /',
+    `Sitemap: ${SEO_ORIGIN}/sitemap.xml`,
+    '',
+  ].join('\n');
+}
+
+function buildSitemapXml(): string {
+  const urls = Object.values(SEO_ROUTES)
+    .map(
+      (route) =>
+        `  <url>\n` +
+        `    <loc>${SEO_ORIGIN}${route.path}</loc>\n` +
+        `    <lastmod>${SEO_LASTMOD}</lastmod>\n` +
+        `    <changefreq>${route.changefreq}</changefreq>\n` +
+        `    <priority>${route.priority}</priority>\n` +
+        `  </url>`
+    )
+    .join('\n');
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    `${urls}\n` +
+    `</urlset>\n`
+  );
+}
+
+function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
+  const heading = escapeHtmlAttr(meta.heading);
+  return (
+    `<div id="root">` +
+    `<main style="max-width:760px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;line-height:1.6;">` +
+    `<h1 style="font-size:28px;font-weight:700;color:#ffffff;margin:0 0 12px 0;">${heading}</h1>` +
+    `${meta.bodyHtml}` +
+    `<nav aria-label="Primary pages" style="display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:18px;">` +
+    `<a href="/" style="color:#00E5FF;">Home</a>` +
+    `<a href="/iot-control" style="color:#00E5FF;">IoT Control</a>` +
+    `<a href="/automation-webhooks" style="color:#00E5FF;">Automation Webhooks</a>` +
+    `<a href="/remote-device-control" style="color:#00E5FF;">Remote Device Control</a>` +
+    `<a href="/about" style="color:#00E5FF;">About</a>` +
+    `<a href="/privacy" style="color:#00E5FF;">Privacy Policy</a>` +
+    `<a href="/terms" style="color:#00E5FF;">Terms of Service</a>` +
+    `</nav>` +
+    `</main>` +
+    `</div>`
+  );
+}
+
+function injectSeoIntoHtml(html: string, pathname: string): string {
+  const meta = getSeoMetaForPath(pathname);
+  const canonicalUrl = `${SEO_ORIGIN}${meta.path === '/' ? '/' : meta.path}`;
+  const safeTitle = escapeHtmlAttr(meta.title);
+  const safeDesc = escapeHtmlAttr(meta.description);
+  const safeCanonical = escapeHtmlAttr(canonicalUrl);
+  const safeOgImage = escapeHtmlAttr(SEO_OG_IMAGE);
+
+  let out = html
+    .replace(/<title>[\s\S]*?<\/title>/i, '')
+    .replace(/<meta\s+name=["']robots["'][^>]*>/gi, '')
+    .replace(/<meta\s+name=["']description["'][^>]*>/gi, '')
+    .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<meta\s+property=["']og:(?:title|description|image|url|type|site_name)["'][^>]*>/gi, '')
+    .replace(/<meta\s+name=["']twitter:(?:card|title|description|image)["'][^>]*>/gi, '');
+
+  const seoHeadTags = [
+    `<title>${safeTitle}</title>`,
+    `<meta name="robots" content="index, follow" />`,
+    `<meta name="description" content="${safeDesc}" />`,
+    `<link rel="canonical" href="${safeCanonical}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="Ctrl - Control Panel" />`,
+    `<meta property="og:url" content="${safeCanonical}" />`,
+    `<meta property="og:title" content="${safeTitle}" />`,
+    `<meta property="og:description" content="${safeDesc}" />`,
+    `<meta property="og:image" content="${safeOgImage}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${safeTitle}" />`,
+    `<meta name="twitter:description" content="${safeDesc}" />`,
+    `<meta name="twitter:image" content="${safeOgImage}" />`,
+  ].join('\n    ');
+
+  out = out.replace(/<\/head>/i, `    ${seoHeadTags}\n  </head>`);
+  out = out.replace(
+    /<div\s+id=["']root["']>[\s\S]*?<\/div>/i,
+    buildCrawlableRootHtml(meta)
+  );
+  return out;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const normPath = normalizeSeoPath(url.pathname);
+
+    if (normPath === '/robots.txt') {
+      return applySecurityHeaders(
+        new Response(buildRobotsTxt(), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        }),
+        request
+      );
+    }
+
+    if (normPath === '/sitemap.xml') {
+      return applySecurityHeaders(
+        new Response(buildSitemapXml(), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        }),
+        request
+      );
+    }
+
     const isApiOrWs = url.pathname.startsWith('/api/') || url.pathname === '/ws';
 
     if (isApiOrWs) {
@@ -4544,6 +4829,26 @@ export default {
 
     if (env.ASSETS) {
       const assetResp = await env.ASSETS.fetch(request);
+      const ct = (assetResp.headers.get('Content-Type') || '').toLowerCase();
+      if (
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        ct.includes('text/html')
+      ) {
+        const html = await assetResp.text();
+        const seoHtml = injectSeoIntoHtml(html, url.pathname);
+        const headers = new Headers(assetResp.headers);
+        headers.set('Content-Type', 'text/html; charset=utf-8');
+        headers.set('X-Robots-Tag', 'index, follow');
+        headers.delete('Content-Length');
+        return applySecurityHeaders(
+          new Response(request.method === 'HEAD' ? null : seoHtml, {
+            status: assetResp.status,
+            statusText: assetResp.statusText,
+            headers,
+          }),
+          request
+        );
+      }
       return applySecurityHeaders(assetResp, request);
     }
 
