@@ -23,6 +23,8 @@ import {
   User,
   Radio,
   Laptop,
+  KeyRound,
+  Layers,
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import { ConsentCheckbox } from './ConsentCheckbox';
@@ -40,7 +42,10 @@ export type PublicPageView =
   | 'terms'
   | 'iot-control'
   | 'automation-webhooks'
-  | 'remote-device-control';
+  | 'remote-device-control'
+  | 'save-accounts-safely'
+  | 'web-ssh-server-monitoring'
+  | 'projects-ctrl-mind';
 type AuthTabMode = 'signin' | 'signup' | 'local';
 
 interface LoginModalProps {
@@ -66,6 +71,9 @@ function detectInitialPublicView(): PublicPageView {
   if (p === '/iot-control') return 'iot-control';
   if (p === '/automation-webhooks') return 'automation-webhooks';
   if (p === '/remote-device-control') return 'remote-device-control';
+  if (p === '/save-accounts-safely') return 'save-accounts-safely';
+  if (p === '/web-ssh-server-monitoring') return 'web-ssh-server-monitoring';
+  if (p === '/projects-ctrl-mind') return 'projects-ctrl-mind';
   return 'home';
 }
 
@@ -115,7 +123,7 @@ function syncDocumentSeo(view: PublicPageView) {
     if (el) el.setAttribute(attr, value);
   };
 
-  setMeta('meta[name="robots"]', 'content', view === 'home' ? 'index, follow' : 'noindex, follow', {
+  setMeta('meta[name="robots"]', 'content', 'index, follow', {
     name: 'robots',
   });
   setMeta('meta[name="description"]', 'content', meta.description, { name: 'description' });
@@ -1327,6 +1335,39 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               </div>
             </section>
+            <section
+              aria-labelledby="ctrl-guides-heading"
+              className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 space-y-4"
+            >
+              <div className="space-y-1">
+                <h2
+                  id="ctrl-guides-heading"
+                  className="text-xl font-semibold tracking-tight text-white"
+                >
+                  Explore CTRL Tools &amp; Solution Guides
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Dedicated guides for device pairing, saving accounts safely, IoT telemetry, automation webhooks, Web-SSH monitoring, and CTRL Mind.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {GUIDE_PAGE_LIST.map((guide) => (
+                  <button
+                    key={guide.id}
+                    type="button"
+                    onClick={() => navigatePublicView(guide.id)}
+                    className="rounded-xl border border-white/10 bg-[#07101F] hover:border-[#00E5FF]/45 p-4 text-left space-y-1.5 transition-colors cursor-pointer"
+                  >
+                    <span className="text-sm font-semibold text-[#00E5FF] block">
+                      {guide.navLabel} &rarr;
+                    </span>
+                    <span className="text-xs text-slate-300 leading-relaxed block">
+                      {guide.shortDesc}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
           </div>
           </>
         )}
@@ -1472,19 +1513,29 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               ? Radio
               : guide.id === 'automation-webhooks'
                 ? Workflow
-                : Laptop;
+                : guide.id === 'save-accounts-safely'
+                  ? KeyRound
+                  : guide.id === 'web-ssh-server-monitoring'
+                    ? Terminal
+                    : guide.id === 'projects-ctrl-mind'
+                      ? Layers
+                      : Laptop;
           const iconColor =
             guide.accent === 'cyan'
               ? 'text-[#00E5FF]'
               : guide.accent === 'violet'
                 ? 'text-[#7B61FF]'
-                : 'text-emerald-400';
+                : guide.accent === 'amber'
+                  ? 'text-amber-300'
+                  : 'text-emerald-400';
           const badgeClasses =
             guide.accent === 'cyan'
               ? 'bg-[#00E5FF]/15 border-[#00E5FF]/35 text-[#00E5FF]'
               : guide.accent === 'violet'
                 ? 'bg-[#7B61FF]/15 border-[#7B61FF]/35 text-[#B4A6FF]'
-                : 'bg-emerald-400/15 border-emerald-400/35 text-emerald-300';
+                : guide.accent === 'amber'
+                  ? 'bg-amber-400/15 border-amber-400/35 text-amber-300'
+                  : 'bg-emerald-400/15 border-emerald-400/35 text-emerald-300';
           return (
             <article className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 max-w-4xl mx-auto space-y-5">
               <div className="space-y-3">

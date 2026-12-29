@@ -4514,7 +4514,7 @@ function applySecurityHeaders(response: Response, request: Request): Response {
 
 const SEO_ORIGIN = 'https://ctrl.uq277393.workers.dev';
 const SEO_OG_IMAGE = `${SEO_ORIGIN}/og-card.jpg`;
-const SEO_LASTMOD = '2026-12-28';
+const SEO_LASTMOD = '2026-12-29';
 
 interface SeoRouteMeta {
   path: string;
@@ -4631,21 +4631,79 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/remote-device-control',
     title: 'Remote Device Control From One Dashboard - CTRL',
     description:
-      'Manage your own laptop and mobile devices from one CTRL dashboard using owner-initiated pairing, confirmation popups, PIN lock, and instant disconnect.',
+      'Control your laptop and mobile devices—or assist consented team devices—from one CTRL dashboard using confirmation popups, 6-digit PINs, and instant disconnect.',
     heading: 'Remote Device Control From One Dashboard',
     bodyHtml:
-      '<p>Managing your own laptop and phone separately slows down daily engineering work. CTRL brings remote device control into one dashboard so you can link your personal desktop and mobile browser sessions safely, switch between desktop mode and mobile mode automatically, and manage authorized systems without sharing risky public links.</p>' +
-      '<h2>How Remote Device Control Works in CTRL</h2>' +
+      '<p>Managing multiple personal devices or helping a colleague troubleshoot a workstation should not require messy link sharing or risky background software. CTRL brings device control and companion management into one browser dashboard with automatic Desktop Mode and Mobile Mode, explicit confirmation popups, and a time-limited 6-digit verification PIN.</p>' +
+      '<h2>Control Your Own Laptop &amp; Mobile—or Consented Devices Safely</h2>' +
       '<ul>' +
-      '<li><strong>Automatic Desktop and Mobile Mode:</strong> When you open CTRL on a computer, it adapts to desktop mode for full console workflows and wide telemetry views. On a phone, it shifts smoothly to mobile mode for fast, touch-friendly monitoring and controls.</li>' +
-      '<li><strong>Owner-Initiated Connection Request:</strong> From your signed-in admin account, select your own registered device and send a pairing request directly inside CTRL. No public link sharing or third-party remote installer is required.</li>' +
-      '<li><strong>Explicit Confirmation Popup and 6-Digit PIN:</strong> On the target device, CTRL displays a clear confirmation popup that must be accepted manually before pairing activates. Connections are additionally protected by a time-limited 6-digit verification PIN and your personal App Security PIN.</li>' +
-      '<li><strong>Live Control and Instant Disconnect:</strong> Once verified, you can inspect device status, review logs, open authorized Web-SSH sessions, or trigger approved workspace actions from one dashboard. Both desktop and mobile views include immediate lock and disconnect controls to end access at any instant.</li>' +
+      '<li><strong>Automatic Desktop Mode &amp; Mobile Mode:</strong> Open CTRL on a laptop or desktop for full multi-panel administration, or open the same account on your smartphone for clean touch-friendly Mobile Mode without losing any controls.</li>' +
+      '<li><strong>Direct Request Without Link Sharing:</strong> From your signed-in admin dashboard, select a registered device and send a pairing request directly inside CTRL—no external invite link or third-party executable installer is needed.</li>' +
+      '<li><strong>Mandatory Confirmation Popup &amp; 6-Digit PIN:</strong> Whether you are linking your own laptop to your phone or assisting an authorized teammate, the target device shows a clear confirmation popup that must be accepted manually alongside a 6-digit PIN before any session becomes active.</li>' +
+      '<li><strong>Instant Lock &amp; Disconnect Anytime:</strong> Both the controller dashboard and the connected device keep visible Lock and Disconnect buttons on screen so either side can end the session in one click.</li>' +
       '</ul>' +
-      '<h2>Built Around Consent and Privacy</h2>' +
-      '<p>CTRL is designed strictly for devices and servers you own or have explicit written permission to manage. Every session belongs solely to the authenticated owner account, isolated by Firebase Authentication rules and browser-local encryption, with zero third-party ad tracking or hidden background agents.</p>' +
-      '<h2>Ready Anywhere You Work</h2>' +
-      '<p>Whether you are checking a paired workstation from your phone on the go or switching back to your desk, CTRL keeps your device status, security controls, and workspace tools synced together inside one clean dashboard.</p>',
+      '<h2>Strictly Owner-Authorized and Transparent</h2>' +
+      '<p>CTRL is built exclusively for your own devices and systems where the device owner grants explicit approval. Every action belongs to your authenticated account under Firebase security rules, protected by your App Security PIN and client-side vault encryption.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/save-accounts-safely': {
+    path: '/save-accounts-safely',
+    title: 'Where to Save Accounts, Passwords & 2FA Safely - CTRL',
+    description:
+      'Save accounts, Gmail logins, passwords, API keys, and 2FA codes safely in CTRL with browser-local AES-256-GCM encryption and App PIN lock.',
+    heading: 'Where to Save Accounts, Passwords & 2FA Safely',
+    bodyHtml:
+      '<p>Many people wonder where to save their online accounts, emails, passwords, and recovery keys safely without relying on plain text notes or insecure spreadsheets. CTRL combines multi-account login management with a client-side AES-256-GCM Security Vault and built-in TOTP authenticator so your credentials stay encrypted inside your browser.</p>' +
+      '<h2>How CTRL Protects Your Saved Accounts &amp; Credentials</h2>' +
+      '<ul>' +
+      '<li><strong>Browser-Local AES-256-GCM Encryption:</strong> Every password, API key, recovery phrase, or private account note stored in CTRL Security Hub is encrypted inside your browser using WebCrypto AES-256-GCM before optional sync.</li>' +
+      '<li><strong>Built-In 2FA TOTP Authenticator:</strong> Keep time-based one-time verification codes (TOTP) alongside your saved account entries so you can manage two-factor logins cleanly from desktop or mobile.</li>' +
+      '<li><strong>Multi-Account Switcher on One Device:</strong> Save multiple CTRL profiles on the same device with isolated local workspaces—switch between work, personal, and project accounts in seconds without leaking passwords in browser storage.</li>' +
+      '<li><strong>App Security PIN &amp; Editable Account Info:</strong> Protect your entire dashboard with an App Security PIN lock screen on entry, and update your display name, photo, email, or password anytime from the Account Info menu.</li>' +
+      '</ul>' +
+      '<h2>Full Backup Ownership</h2>' +
+      '<p>Unlike closed password silos, CTRL lets you export a structured JSON backup of your workspace anytime from Monitoring &amp; Data. Your accounts remain isolated per user ID and accessible across both desktop and mobile browsers.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/web-ssh-server-monitoring': {
+    path: '/web-ssh-server-monitoring',
+    title: 'Web-SSH Server Control & Live Monitoring - CTRL',
+    description:
+      'Manage authorized Linux servers via browser Web-SSH, run HTTPS API health checks, and inspect live automation and system logs inside CTRL.',
+    heading: 'Web-SSH Server Control & Live Monitoring',
+    bodyHtml:
+      '<p>Checking production APIs, restarting an authorized Linux service, and inspecting webhook logs should not require five separate terminal windows and monitoring tabs. CTRL puts an interactive Web-SSH operations console alongside live API probes, uptime metrics, and activity logs in a single command center.</p>' +
+      '<h2>What You Can Do From Web-SSH &amp; Monitoring</h2>' +
+      '<ul>' +
+      '<li><strong>Browser Web-SSH Operations Console:</strong> Connect directly to Linux hosts and servers that you own or administer without installing separate desktop SSH clients, keeping command workflows accessible from any authorized browser.</li>' +
+      '<li><strong>Live HTTPS API Health Probes:</strong> Monitor REST endpoints, check HTTP status codes and response latency, and spot service interruptions immediately inside the Monitoring &amp; Systems view.</li>' +
+      '<li><strong>Unified Activity &amp; Webhook Logs:</strong> Track every scheduled webhook execution, IoT telemetry heartbeat, and device companion event with clear timestamps so debugging takes seconds.</li>' +
+      '<li><strong>Instant JSON Workspace Backups:</strong> Export your server configs, automation rules, and monitoring settings as a clean JSON backup archive anytime.</li>' +
+      '</ul>' +
+      '<h2>Authorized Access Only</h2>' +
+      '<p>All server profiles and monitoring probes stay strictly scoped to your authenticated CTRL account. Access requires Firebase sign-in and optional App Security PIN verification on your device.</p>',
+    changefreq: 'weekly',
+    priority: '0.9',
+  },
+  '/projects-ctrl-mind': {
+    path: '/projects-ctrl-mind',
+    title: 'Project Management & CTRL Mind Workspace - CTRL',
+    description:
+      'Organize projects, milestones, daily tasks, and Markdown notes alongside CTRL Mind operational planning inside one unified developer workspace.',
+    heading: 'Project Management & CTRL Mind Workspace',
+    bodyHtml:
+      '<p>Great engineering work connects planning directly to execution. Inside CTRL, your Projects board and CTRL Mind workspace sit right beside your automations, servers, and device tools—so ideas, milestones, daily tasks, and technical notes turn smoothly into finished work.</p>' +
+      '<h2>How Projects &amp; CTRL Mind Work Together</h2>' +
+      '<ul>' +
+      '<li><strong>Structured Projects &amp; Milestones:</strong> Break builds into clear phases, assign task priorities, track completion progress, and keep deliverables organized without bloated enterprise project software.</li>' +
+      '<li><strong>CTRL Mind Planning Layer:</strong> Capture operational thoughts, architecture plans, and workflow checklists inside CTRL Mind so context stays linked to the actual systems and automations you run.</li>' +
+      '<li><strong>Fast Markdown Workspace Notes:</strong> Write formatted commands, runbooks, and launch checklists cleanly, ready whenever you switch between Desktop Mode and Mobile Mode.</li>' +
+      '<li><strong>Isolated Per-Account Workspace:</strong> Every project, note, and plan stays private to your signed-in account with quick switching across multiple workspaces saved on your device.</li>' +
+      '</ul>' +
+      '<h2>Designed for Speed and Clarity</h2>' +
+      '<p>Whether you are a solo builder tracking a launch or a technical operator coordinating infrastructure tasks, CTRL keeps projects, thinking, and tools inside one calm dark command center.</p>',
     changefreq: 'weekly',
     priority: '0.9',
   },
@@ -4703,16 +4761,21 @@ function buildRobotsTxt(): string {
 }
 
 function buildSitemapXml(): string {
-  const rootRoute = SEO_ROUTES['/'];
+  const urls = Object.values(SEO_ROUTES)
+    .map(
+      (route) =>
+        `  <url>\n` +
+        `    <loc>${SEO_ORIGIN}${route.path}</loc>\n` +
+        `    <lastmod>${SEO_LASTMOD}</lastmod>\n` +
+        `    <changefreq>${route.changefreq}</changefreq>\n` +
+        `    <priority>${route.priority}</priority>\n` +
+        `  </url>`
+    )
+    .join('\n');
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    `  <url>\n` +
-    `    <loc>${SEO_ORIGIN}${rootRoute.path}</loc>\n` +
-    `    <lastmod>${SEO_LASTMOD}</lastmod>\n` +
-    `    <changefreq>${rootRoute.changefreq}</changefreq>\n` +
-    `    <priority>${rootRoute.priority}</priority>\n` +
-    `  </url>\n` +
+    `${urls}\n` +
     `</urlset>\n`
   );
 }
@@ -4726,9 +4789,12 @@ function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
     `${meta.bodyHtml}` +
     `<nav aria-label="Primary pages" style="display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:20px;">` +
     `<a href="/" style="color:#00E5FF;">Home</a>` +
+    `<a href="/remote-device-control" style="color:#00E5FF;">Device &amp; Companion Control</a>` +
+    `<a href="/save-accounts-safely" style="color:#00E5FF;">Save Accounts Safely</a>` +
     `<a href="/iot-control" style="color:#00E5FF;">IoT Control</a>` +
     `<a href="/automation-webhooks" style="color:#00E5FF;">Automation Webhooks</a>` +
-    `<a href="/remote-device-control" style="color:#00E5FF;">Remote Device Control</a>` +
+    `<a href="/web-ssh-server-monitoring" style="color:#00E5FF;">Web-SSH &amp; Monitoring</a>` +
+    `<a href="/projects-ctrl-mind" style="color:#00E5FF;">Projects &amp; CTRL Mind</a>` +
     `<a href="/about" style="color:#00E5FF;">About</a>` +
     `<a href="/privacy" style="color:#00E5FF;">Privacy Policy</a>` +
     `<a href="/terms" style="color:#00E5FF;">Terms of Service</a>` +
@@ -4739,7 +4805,8 @@ function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
 }
 
 function getRobotsDirectiveForPath(pathname: string): string {
-  return normalizeSeoPath(pathname) === '/' ? 'index, follow' : 'noindex, follow';
+  const norm = normalizeSeoPath(pathname);
+  return norm in SEO_ROUTES ? 'index, follow' : 'noindex, follow';
 }
 
 function injectSeoIntoHtml(html: string, pathname: string): string {

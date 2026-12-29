@@ -4,24 +4,120 @@ export interface GuidePageSection {
   bullets?: { label: string; text: string }[];
 }
 
+export type GuidePageId =
+  | 'remote-device-control'
+  | 'save-accounts-safely'
+  | 'iot-control'
+  | 'automation-webhooks'
+  | 'web-ssh-server-monitoring'
+  | 'projects-ctrl-mind';
+
 export interface GuidePageData {
-  id: 'iot-control' | 'automation-webhooks' | 'remote-device-control';
+  id: GuidePageId;
   path: string;
   navLabel: string;
+  shortDesc: string;
   title: string;
   description: string;
   heading: string;
   badge: string;
   intro: string;
-  accent: 'cyan' | 'violet' | 'emerald';
+  accent: 'cyan' | 'violet' | 'emerald' | 'amber';
   sections: GuidePageSection[];
 }
 
-export const GUIDE_PAGES: Record<GuidePageData['id'], GuidePageData> = {
+export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
+  'remote-device-control': {
+    id: 'remote-device-control',
+    path: '/remote-device-control',
+    navLabel: 'Device & Companion Control',
+    shortDesc: 'Manage your laptop & mobile or assist consented devices with PIN verification.',
+    title: 'Remote Device Control From One Dashboard - CTRL',
+    description:
+      'Control your laptop and mobile devices—or assist consented team devices—from one CTRL dashboard using confirmation popups, 6-digit PINs, and instant disconnect.',
+    heading: 'Remote Device Control From One Dashboard',
+    badge: 'DESKTOP MODE · MOBILE MODE · PIN CONSENT',
+    accent: 'emerald',
+    intro:
+      'Managing multiple personal devices or helping a colleague troubleshoot a workstation should not require messy link sharing or risky background software. CTRL brings device control and companion management into one browser dashboard with automatic Desktop Mode and Mobile Mode, explicit confirmation popups, and a time-limited 6-digit verification PIN.',
+    sections: [
+      {
+        heading: 'Control Your Own Laptop & Mobile—or Consented Devices Safely',
+        bullets: [
+          {
+            label: 'Automatic Desktop Mode & Mobile Mode',
+            text: 'Open CTRL on a laptop or desktop for full multi-panel administration, or open the same account on your smartphone for clean touch-friendly Mobile Mode without losing any controls.',
+          },
+          {
+            label: 'Direct Request Without Link Sharing',
+            text: 'From your signed-in admin dashboard, select a registered device and send a pairing request directly inside CTRL—no external invite link or third-party executable installer is needed.',
+          },
+          {
+            label: 'Mandatory Confirmation Popup & 6-Digit PIN',
+            text: 'Whether you are linking your own laptop to your phone or assisting an authorized teammate, the target device shows a clear confirmation popup that must be accepted manually alongside a 6-digit PIN before any session becomes active.',
+          },
+          {
+            label: 'Instant Lock & Disconnect Anytime',
+            text: 'Both the controller dashboard and the connected device keep visible Lock and Disconnect buttons on screen so either side can end the session in one click.',
+          },
+        ],
+      },
+      {
+        heading: 'Strictly Owner-Authorized and Transparent',
+        paragraphs: [
+          'CTRL is built exclusively for your own devices and systems where the device owner grants explicit approval. Every action belongs to your authenticated account under Firebase security rules, protected by your App Security PIN and client-side vault encryption.',
+        ],
+      },
+    ],
+  },
+  'save-accounts-safely': {
+    id: 'save-accounts-safely',
+    path: '/save-accounts-safely',
+    navLabel: 'Save Accounts Safely',
+    shortDesc: 'Encrypted AES-256-GCM vault for accounts, Gmail logins, passwords, and 2FA codes.',
+    title: 'Where to Save Accounts, Passwords & 2FA Safely - CTRL',
+    description:
+      'Save accounts, Gmail logins, passwords, API keys, and 2FA codes safely in CTRL with browser-local AES-256-GCM encryption and App PIN lock.',
+    heading: 'Where to Save Accounts, Passwords & 2FA Safely',
+    badge: 'AES-256-GCM ENCRYPTED VAULT & ACCOUNT HUB',
+    accent: 'amber',
+    intro:
+      'Many people wonder where to save their online accounts, emails, passwords, and recovery keys safely without relying on plain text notes or insecure spreadsheets. CTRL combines multi-account login management with a client-side AES-256-GCM Security Vault and built-in TOTP authenticator so your credentials stay encrypted inside your browser.',
+    sections: [
+      {
+        heading: 'How CTRL Protects Your Saved Accounts & Credentials',
+        bullets: [
+          {
+            label: 'Browser-Local AES-256-GCM Encryption',
+            text: 'Every password, API key, recovery phrase, or private account note stored in CTRL Security Hub is encrypted inside your browser using WebCrypto AES-256-GCM before optional sync.',
+          },
+          {
+            label: 'Built-In 2FA TOTP Authenticator',
+            text: 'Keep time-based one-time verification codes (TOTP) alongside your saved account entries so you can manage two-factor logins cleanly from desktop or mobile.',
+          },
+          {
+            label: 'Multi-Account Switcher on One Device',
+            text: 'Save multiple CTRL profiles on the same device with isolated local workspaces—switch between work, personal, and project accounts in seconds without leaking passwords in browser storage.',
+          },
+          {
+            label: 'App Security PIN & Editable Account Info',
+            text: 'Protect your entire dashboard with an App Security PIN lock screen on entry, and update your display name, photo, email, or password anytime from the Account Info menu.',
+          },
+        ],
+      },
+      {
+        heading: 'Full Backup Ownership',
+        paragraphs: [
+          'Unlike closed password silos, CTRL lets you export a structured JSON backup of your workspace anytime from Monitoring & Data. Your accounts remain isolated per user ID and accessible across both desktop and mobile browsers.',
+        ],
+      },
+    ],
+  },
   'iot-control': {
     id: 'iot-control',
     path: '/iot-control',
     navLabel: 'IoT Control',
+    shortDesc: 'Monitor MQTT sensors and send authorized IoT device commands online.',
     title: 'Control IoT Devices Online - CTRL',
     description:
       'Control IoT devices online with CTRL using live MQTT telemetry, broker status checks, and owner-authorized controls from one secure dashboard.',
@@ -70,6 +166,7 @@ export const GUIDE_PAGES: Record<GuidePageData['id'], GuidePageData> = {
     id: 'automation-webhooks',
     path: '/automation-webhooks',
     navLabel: 'Automation Webhooks',
+    shortDesc: 'Schedule HTTPS webhooks, API payloads, and event-driven automations.',
     title: 'Automation Webhooks Setup - CTRL',
     description:
       'Set up automation webhooks in CTRL to trigger authenticated HTTPS workflows, schedule recurring tasks, and log responses in one web workspace.',
@@ -114,50 +211,88 @@ export const GUIDE_PAGES: Record<GuidePageData['id'], GuidePageData> = {
       },
     ],
   },
-  'remote-device-control': {
-    id: 'remote-device-control',
-    path: '/remote-device-control',
-    navLabel: 'Remote Device Control',
-    title: 'Remote Device Control From One Dashboard - CTRL',
+  'web-ssh-server-monitoring': {
+    id: 'web-ssh-server-monitoring',
+    path: '/web-ssh-server-monitoring',
+    navLabel: 'Web-SSH & Monitoring',
+    shortDesc: 'Administer Linux servers via Web-SSH and track live uptime & API logs.',
+    title: 'Web-SSH Server Control & Live Monitoring - CTRL',
     description:
-      'Manage your own laptop and mobile devices from one CTRL dashboard using owner-initiated pairing, confirmation popups, PIN lock, and instant disconnect.',
-    heading: 'Remote Device Control From One Dashboard',
-    badge: 'OWNER-CONSENTED DESKTOP & MOBILE MODE',
-    accent: 'emerald',
+      'Manage authorized Linux servers via browser Web-SSH, run HTTPS API health checks, and inspect live automation and system logs inside CTRL.',
+    heading: 'Web-SSH Server Control & Live Monitoring',
+    badge: 'SYSTEMS CONSOLE & REAL-TIME OBSERVABILITY',
+    accent: 'cyan',
     intro:
-      'Managing your own laptop and phone separately slows down daily engineering work. CTRL brings remote device control into one dashboard so you can link your personal desktop and mobile browser sessions safely, switch between desktop mode and mobile mode automatically, and manage authorized systems without sharing risky public links.',
+      'Checking production APIs, restarting an authorized Linux service, and inspecting webhook logs should not require five separate terminal windows and monitoring tabs. CTRL puts an interactive Web-SSH operations console alongside live API probes, uptime metrics, and activity logs in a single command center.',
     sections: [
       {
-        heading: 'How Remote Device Control Works in CTRL',
+        heading: 'What You Can Do From Web-SSH & Monitoring',
         bullets: [
           {
-            label: 'Automatic Desktop and Mobile Mode',
-            text: 'When you open CTRL on a computer, it adapts to desktop mode for full console workflows and wide telemetry views. On a phone, it shifts smoothly to mobile mode for fast, touch-friendly monitoring and controls.',
+            label: 'Browser Web-SSH Operations Console',
+            text: 'Connect directly to Linux hosts and servers that you own or administer without installing separate desktop SSH clients, keeping command workflows accessible from any authorized browser.',
           },
           {
-            label: 'Owner-Initiated Connection Request',
-            text: 'From your signed-in admin account, select your own registered device and send a pairing request directly inside CTRL. No public link sharing or third-party remote installer is required.',
+            label: 'Live HTTPS API Health Probes',
+            text: 'Monitor REST endpoints, check HTTP status codes and response latency, and spot service interruptions immediately inside the Monitoring & Systems view.',
           },
           {
-            label: 'Explicit Confirmation Popup and 6-Digit PIN',
-            text: 'On the target device, CTRL displays a clear confirmation popup that must be accepted manually before pairing activates. Connections are additionally protected by a time-limited 6-digit verification PIN and your personal App Security PIN.',
+            label: 'Unified Activity & Webhook Logs',
+            text: 'Track every scheduled webhook execution, IoT telemetry heartbeat, and device companion event with clear timestamps so debugging takes seconds.',
           },
           {
-            label: 'Live Control and Instant Disconnect',
-            text: 'Once verified, you can inspect device status, review logs, open authorized Web-SSH sessions, or trigger approved workspace actions from one dashboard. Both desktop and mobile views include immediate lock and disconnect controls to end access at any instant.',
+            label: 'Instant JSON Workspace Backups',
+            text: 'Export your server configs, automation rules, and monitoring settings as a clean JSON backup archive anytime.',
           },
         ],
       },
       {
-        heading: 'Built Around Consent and Privacy',
+        heading: 'Authorized Access Only',
         paragraphs: [
-          'CTRL is designed strictly for devices and servers you own or have explicit written permission to manage. Every session belongs solely to the authenticated owner account, isolated by Firebase Authentication rules and browser-local encryption, with zero third-party ad tracking or hidden background agents.',
+          'All server profiles and monitoring probes stay strictly scoped to your authenticated CTRL account. Access requires Firebase sign-in and optional App Security PIN verification on your device.',
+        ],
+      },
+    ],
+  },
+  'projects-ctrl-mind': {
+    id: 'projects-ctrl-mind',
+    path: '/projects-ctrl-mind',
+    navLabel: 'Projects & CTRL Mind',
+    shortDesc: 'Organize milestones, tasks, Markdown notes, and planning in CTRL Mind.',
+    title: 'Project Management & CTRL Mind Workspace - CTRL',
+    description:
+      'Organize projects, milestones, daily tasks, and Markdown notes alongside CTRL Mind operational planning inside one unified developer workspace.',
+    heading: 'Project Management & CTRL Mind Workspace',
+    badge: 'UNIFIED PLANNING & EXECUTION',
+    accent: 'violet',
+    intro:
+      'Great engineering work connects planning directly to execution. Inside CTRL, your Projects board and CTRL Mind workspace sit right beside your automations, servers, and device tools—so ideas, milestones, daily tasks, and technical notes turn smoothly into finished work.',
+    sections: [
+      {
+        heading: 'How Projects & CTRL Mind Work Together',
+        bullets: [
+          {
+            label: 'Structured Projects & Milestones',
+            text: 'Break builds into clear phases, assign task priorities, track completion progress, and keep deliverables organized without bloated enterprise project software.',
+          },
+          {
+            label: 'CTRL Mind Planning Layer',
+            text: 'Capture operational thoughts, architecture plans, and workflow checklists inside CTRL Mind so context stays linked to the actual systems and automations you run.',
+          },
+          {
+            label: 'Fast Markdown Workspace Notes',
+            text: 'Write formatted commands, runbooks, and launch checklists cleanly, ready whenever you switch between Desktop Mode and Mobile Mode.',
+          },
+          {
+            label: 'Isolated Per-Account Workspace',
+            text: 'Every project, note, and plan stays private to your signed-in account with quick switching across multiple workspaces saved on your device.',
+          },
         ],
       },
       {
-        heading: 'Ready Anywhere You Work',
+        heading: 'Designed for Speed and Clarity',
         paragraphs: [
-          'Whether you are checking a paired workstation from your phone on the go or switching back to your desk, CTRL keeps your device status, security controls, and workspace tools synced together inside one clean dashboard.',
+          'Whether you are a solo builder tracking a launch or a technical operator coordinating infrastructure tasks, CTRL keeps projects, thinking, and tools inside one calm dark command center.',
         ],
       },
     ],
@@ -165,7 +300,10 @@ export const GUIDE_PAGES: Record<GuidePageData['id'], GuidePageData> = {
 };
 
 export const GUIDE_PAGE_LIST: GuidePageData[] = [
+  GUIDE_PAGES['remote-device-control'],
+  GUIDE_PAGES['save-accounts-safely'],
   GUIDE_PAGES['iot-control'],
   GUIDE_PAGES['automation-webhooks'],
-  GUIDE_PAGES['remote-device-control'],
+  GUIDE_PAGES['web-ssh-server-monitoring'],
+  GUIDE_PAGES['projects-ctrl-mind'],
 ];
