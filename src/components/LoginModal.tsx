@@ -5,7 +5,6 @@ import {
   Copy,
   Check,
   AlertTriangle,
-  ExternalLink,
   RefreshCw,
   Terminal,
   Workflow,
@@ -82,25 +81,25 @@ const PUBLIC_SEO_MAP: Record<Exclude<PublicPageView, GuidePageData['id']>, { pat
     path: '/',
     title: 'CTRL - Unified Workspace & Command Center | Projects, Accounts, Automation in One Place',
     description:
-      'CTRL is an all-in-one unified workspace. Manage projects, accounts, emails, systems, automation, security and monitoring from one command center.',
+      'Tired of juggling separate apps? CTRL solves project tracking, safe account & 2FA storage, laptop/mobile control, automation, and monitoring in one app.',
   },
   about: {
     path: '/about',
     title: 'About Ctrl - Control Panel & Platform Overview',
     description:
-      'Learn how Ctrl provides an owner-authorized developer workspace for tasks, Web-SSH operations, IoT telemetry, and scheduled webhook workflows.',
+      'Explore how CTRL solves scattered workflows by uniting encrypted account storage, device control, IoT, Web-SSH, and automation in one browser app.',
   },
   privacy: {
     path: '/privacy',
     title: 'Privacy Policy | Ctrl - Control Panel',
     description:
-      'Read how Ctrl protects user accounts via Firebase Authentication, browser-local AES-256-GCM encryption, and explicit owner-consented pairing.',
+      'Concerned about account and device privacy? Learn how CTRL isolates data per user with AES-256-GCM vault encryption and PIN-verified device consent.',
   },
   terms: {
     path: '/terms',
     title: 'Terms of Service | Ctrl - Control Panel',
     description:
-      'Review the Terms of Service for Ctrl covering authorized server access, account security, backup exports, and responsible platform usage.',
+      'Read CTRL Terms of Service covering owner-authorized device control, server operations, encrypted backups, and safe multi-account workspace usage.',
   },
 };
 
@@ -133,6 +132,89 @@ function syncDocumentSeo(view: PublicPageView) {
   setMeta('meta[property="og:url"]', 'content', canonicalUrl, { property: 'og:url' });
   setMeta('meta[name="twitter:title"]', 'content', meta.title, { name: 'twitter:title' });
   setMeta('meta[name="twitter:description"]', 'content', meta.description, { name: 'twitter:description' });
+
+  const ldHeading = isGuide
+    ? (meta as GuidePageData).heading
+    : view === 'home'
+      ? 'CTRL - Unified Workspace & Command Center'
+      : meta.title;
+  const breadcrumb = {
+    '@type': 'BreadcrumbList',
+    itemListElement:
+      view === 'home'
+        ? [{ '@type': 'ListItem', position: 1, name: 'Home', item: 'https://ctrl.uq277393.workers.dev/' }]
+        : [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://ctrl.uq277393.workers.dev/' },
+            { '@type': 'ListItem', position: 2, name: ldHeading, item: canonicalUrl },
+          ],
+  };
+  const schemaPayload =
+    view === 'home'
+      ? {
+          '@context': 'https://schema.org',
+          '@graph': [
+            {
+              '@type': 'WebApplication',
+              name: 'CTRL',
+              url: canonicalUrl,
+              applicationCategory: 'DeveloperApplication',
+              operatingSystem: 'Web',
+              description: meta.description,
+            },
+            {
+              '@type': 'FAQPage',
+              mainEntity: [
+                {
+                  '@type': 'Question',
+                  name: 'What is CTRL?',
+                  acceptedAnswer: {
+                    '@type': 'Answer',
+                    text: 'CTRL is a unified browser-based SaaS workspace and command center. Once you sign in, you get a personal dashboard combining Projects, Accounts & Email, Mobile & Systems, Automation, Security, Monitoring, and CTRL Mind in one place.',
+                  },
+                },
+                {
+                  '@type': 'Question',
+                  name: 'Is CTRL free?',
+                  acceptedAnswer: {
+                    '@type': 'Answer',
+                    text: 'Yes, CTRL is free to sign up and use directly in any modern desktop or mobile web browser with no external software installers required.',
+                  },
+                },
+                {
+                  '@type': 'Question',
+                  name: 'How to create account in CTRL?',
+                  acceptedAnswer: {
+                    '@type': 'Answer',
+                    text: 'In the sign-in panel on the CTRL landing page, select Create Account, enter your display name, email address, and password, tick both permission and agreement checkboxes, and click Create Account—or sign in instantly with Google.',
+                  },
+                },
+              ],
+            },
+            breadcrumb,
+          ],
+        }
+      : {
+          '@context': 'https://schema.org',
+          '@graph': [
+            {
+              '@type': isGuide ? 'TechArticle' : 'WebPage',
+              headline: ldHeading,
+              name: meta.title,
+              description: meta.description,
+              url: canonicalUrl,
+              mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
+            },
+            breadcrumb,
+          ],
+        };
+
+  let ldScript = document.querySelector('script[type="application/ld+json"]');
+  if (!ldScript) {
+    ldScript = document.createElement('script');
+    ldScript.setAttribute('type', 'application/ld+json');
+    document.head.appendChild(ldScript);
+  }
+  ldScript.textContent = JSON.stringify(schemaPayload);
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -1110,15 +1192,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 >
                   <p>{formError}</p>
                   {emailAuthDisabled && (
-                    <a
-                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#00E5FF] hover:underline"
-                    >
-                      <span>Enable Email/Password in Firebase Console</span>
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </a>
+                    <p className="text-[11px] text-[#00E5FF]">
+                      Admin note: Enable Email/Password provider inside Firebase project{' '}
+                      <span className="font-mono">{FIREBASE_PROJECT_ID}</span> or sign in with Google below.
+                    </p>
                   )}
                 </div>
               )}
@@ -1201,15 +1278,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       <span>{copiedHost ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-                  <a
-                    href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#00E5FF] hover:underline"
-                  >
-                    <span>Open Firebase Authorized Domains</span>
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
                 </div>
               )}
 
@@ -1538,6 +1606,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   : 'bg-emerald-400/15 border-emerald-400/35 text-emerald-300';
           return (
             <article className="ctrl-glass rounded-2xl border border-white/10 p-6 sm:p-8 max-w-4xl mx-auto space-y-5">
+              <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => navigatePublicView('home')}
+                  className="text-[#00E5FF] hover:underline cursor-pointer"
+                >
+                  Home
+                </button>
+                <span aria-hidden="true">/</span>
+                <span className="text-slate-300 truncate">{guide.navLabel}</span>
+              </nav>
               <div className="space-y-3">
                 <span
                   className={`inline-block rounded-md border px-2.5 py-0.5 text-[11px] font-mono ${badgeClasses}`}
@@ -1579,13 +1658,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               ))}
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => navigatePublicView('home')}
-                  className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] cursor-pointer"
-                >
-                  Back to Overview &amp; Sign In
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearFeedback();
+                      setAuthTab('signup');
+                      navigatePublicView('home');
+                    }}
+                    className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-semibold text-[#050B14] cursor-pointer"
+                  >
+                    Create Free Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigatePublicView('home')}
+                    className="rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-4 py-2 text-xs font-medium text-slate-200 cursor-pointer"
+                  >
+                    Back to Overview &amp; Sign In
+                  </button>
+                </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   {GUIDE_PAGE_LIST.filter((g) => g.id !== guide.id).map((other) => (
                     <button

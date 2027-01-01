@@ -295,7 +295,10 @@ export const SystemsPage: React.FC<SystemsPageProps> = ({
           />
         )
       ) : tab === 'connectors' ? (
-        <ToolsPage onOpenInApp={onOpenInApp} />
+        <ToolsPage
+          onOpenInApp={onOpenInApp}
+          onSwitchSystemsTab={setTab}
+        />
       ) : proLocked ? (
         <MembershipLockGate
           featureName="Developer & REST APIs"

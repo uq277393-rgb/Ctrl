@@ -25,6 +25,7 @@ export interface MindWorkspaceContext {
 
 export interface MindReasoningResult {
   replyText: string;
+  thinkingSteps: string[];
   matchedConcepts: string[];
   primaryDomain?: MindDomain;
   suggestedAction?: {
@@ -366,6 +367,177 @@ export const BUILTIN_MIND_SKILLS: MindSkill[] = [
     source: 'built-in',
     updatedAt: '2026-12-12T00:00:00.000Z',
   },
+  {
+    id: 'builtin-app-security-pin',
+    conceptTitle: 'App Security PIN Lock & Re-Entry Gate',
+    domain: 'Security',
+    conceptTags: [
+      'pin',
+      'passcode',
+      'lock',
+      'unlock',
+      'entry',
+      'enter',
+      're-enter',
+      'screen',
+      'dobara',
+      'lagao',
+      'lagaye',
+      'band',
+      'security pin',
+    ],
+    corePrinciple:
+      'A device-scoped App Security PIN ensures nobody who opens your browser or phone can enter your CTRL workspace without your personal verification code.',
+    explanation:
+      'CTRL lets you configure a custom 4-to-8 digit App Security PIN inside Account Info & Security Settings. Every time you reopen or refresh CTRL—or click Lock Now from the top account menu—the workspace stays protected behind the PIN lock screen without storing your password.',
+    howToSteps: [
+      'Open Account Menu -> Account Info (or Profile & Security Settings).',
+      'Set or update your App Security PIN (4 to 8 digits) and save.',
+      'Use Lock Now anytime to test or lock the workspace immediately before stepping away.',
+    ],
+    actionType: 'navigate',
+    actionTarget: 'security',
+    source: 'built-in',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  },
+  {
+    id: 'builtin-multi-account-info',
+    conceptTitle: 'Multi-Account Device Switcher & Editable Account Info',
+    domain: 'Accounts & Email',
+    conceptTags: [
+      'multi',
+      'multiple',
+      'switch',
+      'switcher',
+      'account info',
+      'profile',
+      'name',
+      'pic',
+      'photo',
+      'avatar',
+      'gmail',
+      'password',
+      'change',
+      'edit',
+      'purane',
+      'existing',
+    ],
+    corePrinciple:
+      'One device can host multiple isolated CTRL accounts while keeping passwords and tokens strictly in Firebase Auth—never exposed in local storage.',
+    explanation:
+      'On the login screen, switch between Accounts on This Device, sign in to an existing account with Gmail & Password, or sign in with Google. Inside the workspace, Account Info lets you edit your profile picture, display name, email, password (with re-authentication), and Security PIN.',
+    howToSteps: [
+      'Click your avatar in the top bar and open Account Info to inspect or edit name, photo, email, password, or PIN.',
+      'Click Switch / Add Account to log into another Gmail or Email/Password account on the same device.',
+      'Each account keeps its own isolated local workspace snapshot cleanly separated.',
+    ],
+    actionType: 'navigate',
+    actionTarget: 'comms',
+    source: 'built-in',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  },
+  {
+    id: 'builtin-consented-companion-modes',
+    conceptTitle: 'Desktop Mode, Mobile Mode & Consented Laptop-Phone Pairing',
+    domain: 'Device Control',
+    conceptTags: [
+      'desktop mode',
+      'mobile mode',
+      'confirm',
+      'confirmation',
+      'popup',
+      '6-digit',
+      'pin',
+      'pair',
+      'pairing',
+      'connect',
+      'disconnect',
+      'laptop',
+      'mbl',
+      'consent',
+      'kisi',
+      'apni',
+    ],
+    corePrinciple:
+      'CTRL automatically adapts between Desktop Mode and Mobile Mode and requires an owner command, explicit confirmation popup, and 6-digit PIN before pairing devices.',
+    explanation:
+      'From your admin account, select your registered laptop or companion device and send a direct connect request without sharing public invite links. The target device shows a clear Confirmation Popup and requires a time-limited 6-digit verification PIN. Both sides can lock or disconnect instantly at any moment.',
+    howToSteps: [
+      'Open CTRL on your laptop (Desktop Mode) and your phone (Mobile Mode) with your account.',
+      'Send a pairing command from the admin controller to your registered target device.',
+      'Accept the Confirmation Popup on the target device and verify the 6-digit PIN to activate the live session.',
+    ],
+    actionType: 'navigate',
+    actionTarget: 'systems',
+    source: 'built-in',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  },
+  {
+    id: 'builtin-totp-vault-storage',
+    conceptTitle: 'Where to Save Accounts, Passwords & 2FA TOTP Safely',
+    domain: 'Security',
+    conceptTags: [
+      'save',
+      'store',
+      'kaha',
+      'rakh',
+      'rakhe',
+      'totp',
+      '2fa',
+      'authenticator',
+      'code',
+      'otp',
+      'credentials',
+      'safe',
+      'accounts',
+      'passwords',
+    ],
+    corePrinciple:
+      'Never store passwords in plain text notes; combine CTRL Accounts Registry, AES-256-GCM Security Vault, and built-in TOTP 2FA codes.',
+    explanation:
+      'CTRL gives you a dedicated place to save accounts and secrets safely: register services and 2FA status in Accounts & Email, encrypt sensitive passwords/API keys client-side with AES-256-GCM in Security Vault, generate live 6-digit TOTP codes, and lock everything behind your App Security PIN.',
+    howToSteps: [
+      'Store sensitive logins and recovery keys inside Security -> Security Vault with a strong AES-256-GCM passphrase.',
+      'Add TOTP secrets to CTRL Authenticator so 2FA codes stay ready without third-party clutter.',
+      'Export periodic JSON backups from Monitoring & Data for offline disaster recovery.',
+    ],
+    actionType: 'navigate',
+    actionTarget: 'security',
+    source: 'built-in',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  },
+  {
+    id: 'builtin-iot-webssh-seo',
+    conceptTitle: 'MQTT IoT Telemetry, Web-SSH Console & Public Discovery',
+    domain: 'Automation',
+    conceptTags: [
+      'iot',
+      'mqtt',
+      'sensor',
+      'broker',
+      'ssh',
+      'webssh',
+      'linux',
+      'terminal',
+      'telemetry',
+      'seo',
+      'sitemap',
+      'google',
+    ],
+    corePrinciple:
+      'Real-time MQTT telemetry, browser Web-SSH administration, and scheduled webhooks operate seamlessly across Desktop and Mobile Mode under owner-only permissions.',
+    explanation:
+      'Connect authorized MQTT brokers over WebSockets to subscribe to sensor topics and publish validated control commands, administer Linux hosts via browser Web-SSH, and expose dedicated search-ready documentation pages (/iot-control, /automation-webhooks, /remote-device-control, /save-accounts-safely) on your CTRL deployment.',
+    howToSteps: [
+      'Configure your authorized MQTT broker or Web-SSH host inside Core Systems.',
+      'Pair telemetry events or health checks with Automation Webhooks for scheduled alerts.',
+      'Inspect live responses and logs directly inside Monitoring & Data.',
+    ],
+    actionType: 'navigate',
+    actionTarget: 'automation',
+    source: 'built-in',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  },
 ];
 
 // Semantic synonym & Roman-Urdu concept clusters
@@ -389,6 +561,8 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'audit',
     'hygiene',
     'scan',
+    'pin',
+    'passcode',
   ],
   encryption: [
     'encrypt',
@@ -406,6 +580,12 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'sha256',
     'crypto',
     'base64',
+    'save',
+    'rakh',
+    'rakhe',
+    'kaha',
+    'totp',
+    'authenticator',
   ],
   devices: [
     'device',
@@ -428,6 +608,13 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'invite',
     'enroll',
     'agent',
+    'confirm',
+    'popup',
+    'pair',
+    'pairing',
+    'disconnect',
+    'ssh',
+    'webssh',
   ],
   automation: [
     'automate',
@@ -444,6 +631,10 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'repeat',
     'notification',
     'khud',
+    'iot',
+    'mqtt',
+    'sensor',
+    'webhook',
   ],
   projects: [
     'project',
@@ -472,6 +663,11 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'template',
     'draft',
     'send',
+    'profile',
+    'photo',
+    'pic',
+    'switch',
+    'multiple',
   ],
   monitoring: [
     'monitor',
@@ -508,6 +704,8 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'code',
     'build',
     'extend',
+    'seo',
+    'sitemap',
   ],
   intelligence: [
     'ctrl',
@@ -528,6 +726,7 @@ const CONCEPT_CLUSTERS: Record<string, string[]> = {
     'note',
     'notes',
     'command',
+    'soch',
   ],
 };
 
@@ -574,6 +773,7 @@ function tokenizeAndExpand(text: string): {
 
 function detectIntent(text: string): {
   isGreeting: boolean;
+  isRomanUrdu: boolean;
   wantsStatus: boolean;
   wantsHowTo: boolean;
   wantsWhyConcept: boolean;
@@ -588,13 +788,18 @@ function detectIntent(text: string): {
       lower
     );
 
+  const isRomanUrdu =
+    /\b(yar|kya|kaise|kaha|kahan|mera|meri|mere|apne|apna|apni|btao|batao|banao|samjhao|krna|karna|karen|rakh|rakhe|rakho|hota|hoti|chahiye|chaye|lagao|lagaye|chala|kholo|dikhao|hisab|mehfooz|kyun|matlb|matlab|waghera|sath)\b/i.test(
+      lower
+    );
+
   const wantsStatus =
     /\b(status|summary|overview|score|kitne|kitni|how many|my workspace|mere|alerts?|report|posture)\b/i.test(
       lower
     );
 
   const wantsHowTo =
-    /\b(how|kaise|tareeqa|steps|guide|use|setup|configure|chala|banaye|banao|karna|karen)\b/i.test(
+    /\b(how|kaise|tareeqa|steps|guide|use|setup|configure|chala|banaye|banao|karna|karen|kaha|rakh|rakhe|lagao|lagaye)\b/i.test(
       lower
     );
 
@@ -606,6 +811,7 @@ function detectIntent(text: string): {
   if (/^(add|create|make|banao)\s+(a\s+)?task[:\s]+/i.test(lower)) {
     return {
       isGreeting,
+      isRomanUrdu,
       wantsStatus,
       wantsHowTo,
       wantsWhyConcept,
@@ -621,6 +827,7 @@ function detectIntent(text: string): {
   if (/^(save|add|create|likho)\s+(a\s+)?note[:\s]+/i.test(lower)) {
     return {
       isGreeting,
+      isRomanUrdu,
       wantsStatus,
       wantsHowTo,
       wantsWhyConcept,
@@ -636,6 +843,7 @@ function detectIntent(text: string): {
   if (/^(create|new|start|banao)\s+(a\s+)?project[:\s]+/i.test(lower)) {
     return {
       isGreeting,
+      isRomanUrdu,
       wantsStatus,
       wantsHowTo,
       wantsWhyConcept,
@@ -651,6 +859,7 @@ function detectIntent(text: string): {
   if (/\b(run audit|scan security|security scan|check security)\b/i.test(lower)) {
     return {
       isGreeting,
+      isRomanUrdu,
       wantsStatus,
       wantsHowTo,
       wantsWhyConcept,
@@ -664,6 +873,7 @@ function detectIntent(text: string): {
 
   return {
     isGreeting,
+    isRomanUrdu,
     wantsStatus,
     wantsHowTo,
     wantsWhyConcept,
@@ -830,6 +1040,90 @@ export function evaluateInsightCandidate(
   };
 }
 
+function buildThoughtTrace(params: {
+  trimmedQuery: string;
+  intent: ReturnType<typeof detectIntent>;
+  queryTokens: ReturnType<typeof tokenizeAndExpand>;
+  skillsCount: number;
+  workspace: MindWorkspaceContext;
+  primary?: MindSkill;
+  secondary?: MindSkill | null;
+  isFollowUp: boolean;
+}): string[] {
+  const {
+    trimmedQuery,
+    intent,
+    queryTokens,
+    skillsCount,
+    workspace,
+    primary,
+    secondary,
+    isFollowUp,
+  } = params;
+
+  const shortPrompt =
+    trimmedQuery.length > 46
+      ? `${trimmedQuery.slice(0, 46)}...`
+      : trimmedQuery;
+  const clusterList = Array.from(queryTokens.clusters);
+  const langLabel = intent.isRomanUrdu ? 'Roman-Urdu / English' : 'English';
+
+  if (intent.isGreeting) {
+    return [
+      `Detecting ${langLabel} greeting for ${workspace.operatorName}...`,
+      `Reading live CTRL workspace (${workspace.projectsCount} projects, ${workspace.accountsCount} accounts, Security ${workspace.analytics.securityScore}/100)...`,
+      'Preparing interactive CTRL Mind briefing...',
+    ];
+  }
+
+  if (intent.wantsExecution && intent.executionKind && intent.executionKind !== 'open') {
+    return [
+      `Parsing operational command (${intent.executionKind}) from "${shortPrompt}"...`,
+      'Verifying target CTRL module and safety guardrails...',
+      'Preparing one-click execution plan...',
+    ];
+  }
+
+  if (intent.wantsStatus && !primary) {
+    return [
+      `Collecting live metrics across ${workspace.projectsCount} projects, ${workspace.accountsCount} accounts, and ${workspace.devicesCount} devices...`,
+      `Evaluating Vault encryption (${workspace.encryptedVaultCount}/${workspace.vaultCount}) and 2FA posture (${workspace.analytics.twoFactorCoveragePct}%)...`,
+      'Synthesizing CTRL workspace status summary...',
+    ];
+  }
+
+  if (!primary) {
+    return [
+      `Analyzing ${langLabel} prompt "${shortPrompt}"...`,
+      `Scanning ${skillsCount} trained & built-in skills across ${clusterList.length > 0 ? clusterList.join(', ') : 'general domains'}...`,
+      'Checking live workspace telemetry for closest contextual guidance...',
+    ];
+  }
+
+  const steps: string[] = [
+    `Understanding ${langLabel} query (${clusterList.length > 0 ? clusterList.slice(0, 3).join(', ') : primary.domain})...`,
+    `Matching "${primary.conceptTitle}" across ${skillsCount} CTRL Mind skills${isFollowUp ? ' (continuing active thread)' : ''}...`,
+  ];
+
+  if (secondary) {
+    steps.push(
+      `Linking cross-domain insight from ${secondary.domain} (${secondary.conceptTitle})...`
+    );
+  } else {
+    steps.push(
+      `Reading live ${primary.domain} metrics (Security ${workspace.analytics.securityScore}/100 · ${workspace.devicesCount} devices · ${workspace.workflowsCount} workflows)...`
+    );
+  }
+
+  steps.push(
+    intent.isRomanUrdu
+      ? 'Composing clear bilingual explanation & next step...'
+      : 'Synthesizing structured explanation & actionable next step...'
+  );
+
+  return steps;
+}
+
 export function reasonWithCtrlMind(params: {
   query: string;
   skills: MindSkill[];
@@ -865,8 +1159,19 @@ export function reasonWithCtrlMind(params: {
   // 1. Greeting response with live workspace briefing
   if (intent.isGreeting) {
     const pendingTasks = workspace.tasksTotal - workspace.tasksCompleted;
+    const greetingIntro = intent.isRomanUrdu
+      ? `Walikum Assalam ${workspace.operatorName}! Main CTRL Mind hoon — aap ke CTRL workspace ka intelligence core.`
+      : `Salam ${workspace.operatorName}. I am CTRL Mind — your conceptual intelligence core for the CTRL platform.`;
     return {
-      replyText: `Salam ${workspace.operatorName}. I am CTRL Mind — your conceptual intelligence core for the CTRL platform.\n\nRight now your workspace holds ${pendingTasks} open task(s), ${workspace.projectsCount} project(s), ${workspace.accountsCount} tracked account(s), and a ${workspace.analytics.securityScore}/100 Security Posture Score.\n\nAsk me how any part of CTRL works, ask about your live status, give me an action like "create task ...", or share helpful technical principles and I will queue them to expand my knowledge.`,
+      replyText: `${greetingIntro}\n\nRight now your workspace holds ${pendingTasks} open task(s), ${workspace.projectsCount} project(s), ${workspace.accountsCount} tracked account(s), and a ${workspace.analytics.securityScore}/100 Security Posture Score.\n\nAsk me in English or Roman Urdu how any part of CTRL works, ask about your live status, give me an action like "create task ...", or teach me new principles with "Teach CTRL: ...".`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Core Platform'],
       suggestedAction: {
         label: 'Open Command Center',
@@ -878,8 +1183,19 @@ export function reasonWithCtrlMind(params: {
 
   // 2. Direct creation commands inside CTRL Mind chat
   if (intent.wantsExecution && intent.executionKind === 'task' && intent.executionText) {
+    const taskLead = intent.isRomanUrdu
+      ? `Samajh aa gaya. "${intent.executionText}" ko task bana diya hai — neeche Execute dabaye taake Today's Tasks me add ho jaye.`
+      : `Understood. I parsed "${intent.executionText}" as an operational task. Click Execute below to add it directly to Today's Tasks and record it in CTRL Monitoring.`;
     return {
-      replyText: `Understood. I parsed "${intent.executionText}" as an operational task. Click Execute below to add it directly to Today's Tasks and record it in CTRL Monitoring.`,
+      replyText: taskLead,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Core Platform', 'Tasks'],
       suggestedAction: {
         label: `Add Task: "${intent.executionText.slice(0, 32)}"`,
@@ -891,7 +1207,17 @@ export function reasonWithCtrlMind(params: {
 
   if (intent.wantsExecution && intent.executionKind === 'note' && intent.executionText) {
     return {
-      replyText: `Got it. Ready to store "${intent.executionText}" into your Quick Notes log.`,
+      replyText: intent.isRomanUrdu
+        ? `Theek hai. "${intent.executionText}" ko Quick Notes me save karne ke liye neeche button dabaye.`
+        : `Got it. Ready to store "${intent.executionText}" into your Quick Notes log.`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Core Platform', 'Notes'],
       suggestedAction: {
         label: 'Save to Quick Notes',
@@ -903,7 +1229,17 @@ export function reasonWithCtrlMind(params: {
 
   if (intent.wantsExecution && intent.executionKind === 'project' && intent.executionText) {
     return {
-      replyText: `Ready to initialize project "${intent.executionText}" with milestone tracking in the Projects workspace.`,
+      replyText: intent.isRomanUrdu
+        ? `Project "${intent.executionText}" milestone tracking ke saath shuru karne ke liye neeche click karein.`
+        : `Ready to initialize project "${intent.executionText}" with milestone tracking in the Projects workspace.`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Projects'],
       suggestedAction: {
         label: `Create Project "${intent.executionText.slice(0, 28)}"`,
@@ -920,6 +1256,14 @@ export function reasonWithCtrlMind(params: {
         : 'No critical workspace alerts detected right now.';
     return {
       replyText: `Your live CTRL Security Posture Score is ${workspace.analytics.securityScore}/100 (2FA coverage: ${workspace.analytics.twoFactorCoveragePct}%, encrypted Vault entries: ${workspace.encryptedVaultCount}/${workspace.vaultCount}).\n\n${alertSummary}\n\nOpen Threat & Crypto Lab to inspect full findings, check suspicious URLs, or compute SHA-256 hashes.`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Security', 'Threat & Crypto Lab'],
       primaryDomain: 'Security',
       suggestedAction: {
@@ -939,6 +1283,14 @@ export function reasonWithCtrlMind(params: {
         : 'No active workspace warnings.';
     return {
       replyText: `Live CTRL Workspace Summary for ${workspace.operatorName}:\n• Tasks: ${workspace.tasksCompleted}/${workspace.tasksTotal} completed (${openTasks} open)\n• Projects: ${workspace.projectsCount} tracked (${workspace.analytics.milestoneCompletionPct}% milestones done)\n• Accounts & Emails: ${workspace.accountsCount} accounts (${workspace.analytics.twoFactorCoveragePct}% 2FA) · ${workspace.emailsCount} emails\n• Security Vault: ${workspace.vaultCount} entries (${workspace.encryptedVaultCount} AES-256-GCM encrypted) · Hygiene Score ${workspace.analytics.securityScore}/100\n• Core Systems & Automation: ${workspace.devicesCount} devices · ${workspace.workflowsCount} workflows · ${workspace.connectorsCount} API connectors\n\n${alertLine}`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Monitoring & Data', 'Core Platform'],
       primaryDomain: 'Monitoring & Data',
       suggestedAction: {
@@ -967,14 +1319,33 @@ export function reasonWithCtrlMind(params: {
   if (learnedCandidate && ranked.length === 0) {
     return {
       replyText: `That is a genuinely useful principle (${learnedCandidate.topic}). I have analyzed and saved this insight into CTRL Mind's conceptual memory.\n\nIf you want to connect this insight to a CTRL module—like Security Vault, Automation, or Projects—tell me how you'd like to apply it.`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: learnedCandidate.concepts,
       learnedCandidate,
     };
   }
 
   if (ranked.length === 0) {
+    const fallbackIntro = intent.isRomanUrdu
+      ? `Main ne aap ka sawal samjha, lekin "${trimmed}" ke liye abhi CTRL Mind me koi specific trained skill map nahi hai.`
+      : `I understand your input conceptually, though I don't have a specific skill mapped closely to "${trimmed}" yet.`;
     return {
-      replyText: `I understand your input conceptually, though I don't have a specific skill mapped closely to "${trimmed}" yet.\n\nHere is what I can reason over and coordinate right now:\n• Your live CTRL workspace (Tasks, Projects, Accounts/2FA, Cyber Vault, Automation, Devices, Monitoring, APIs)\n• Security concepts (AES-256-GCM encryption, threat posture, URL inspection)\n\nTry rephrasing what goal you want to achieve, or share an explanation with "Teach CTRL: ..." to expand CTRL Mind's conceptual memory.`,
+      replyText: `${fallbackIntro}\n\nHere is what I can reason over and coordinate right now:\n• Your live CTRL workspace (Tasks, Projects, Accounts/2FA, Cyber Vault, Security PIN, Multi-Account Info, Consented Laptop/Mobile Pairing, Automation, MQTT IoT, Web-SSH, APIs)\n• Security concepts (AES-256-GCM encryption, TOTP 2FA codes, threat posture, URL inspection)\n\nTry asking in English or Roman Urdu (e.g. "apne accounts kaha save rakhe?" or "laptop aur mobile kaise connect kre?"), or teach me with "Teach CTRL: ...".`,
+      thinkingSteps: buildThoughtTrace({
+        trimmedQuery: trimmed,
+        intent,
+        queryTokens,
+        skillsCount: skills.length,
+        workspace,
+        isFollowUp,
+      }),
       matchedConcepts: ['Core Platform'],
     };
   }
@@ -985,8 +1356,25 @@ export function reasonWithCtrlMind(params: {
       ? ranked[1].skill
       : null;
 
+  const thinkingSteps = buildThoughtTrace({
+    trimmedQuery: trimmed,
+    intent,
+    queryTokens,
+    skillsCount: skills.length,
+    workspace,
+    primary,
+    secondary,
+    isFollowUp,
+  });
+
   // Build dynamic conceptual synthesis tailored to the user's question angle & live CTRL state
   const parts: string[] = [];
+
+  if (intent.isRomanUrdu) {
+    parts.push(
+      `Aap ke sawal ke mutabiq CTRL ka relevant module **${primary.domain}** (${primary.conceptTitle}) hai:`
+    );
+  }
 
   if (intent.wantsWhyConcept) {
     parts.push(`**${primary.conceptTitle}** — ${primary.corePrinciple}`);
@@ -995,7 +1383,7 @@ export function reasonWithCtrlMind(params: {
     parts.push(`**${primary.conceptTitle}**\n${primary.explanation}`);
     if (primary.howToSteps.length > 0) {
       parts.push(
-        `How to apply this inside CTRL:\n${primary.howToSteps
+        `${intent.isRomanUrdu ? 'CTRL me istemal karne ka tareeqa:' : 'How to apply this inside CTRL:'}\n${primary.howToSteps
           .map((step, idx) => `${idx + 1}. ${step}`)
           .join('\n')}`
       );
@@ -1027,6 +1415,10 @@ export function reasonWithCtrlMind(params: {
     parts.push(
       `Your live projects: ${workspace.projectsCount} total · ${workspace.analytics.milestoneCompletionPct}% milestones completed.`
     );
+  } else if (primary.domain === 'Accounts & Email') {
+    parts.push(
+      `Your live registry: ${workspace.accountsCount} tracked account(s) (${workspace.analytics.twoFactorCoveragePct}% 2FA enabled) · ${workspace.emailsCount} email item(s).`
+    );
   } else if (primary.domain === 'Device Control') {
     parts.push(
       `Your live fleet: ${workspace.devicesCount} registered device(s) in Core Systems.`
@@ -1038,6 +1430,10 @@ export function reasonWithCtrlMind(params: {
   } else if (primary.domain === 'Monitoring & Data') {
     parts.push(
       `Your live telemetry: ${workspace.analytics.taskCompletionPct}% tasks completed · ${workspace.analytics.alerts.length} active alert(s).`
+    );
+  } else if (primary.domain === 'Developer APIs') {
+    parts.push(
+      `Your live API connectors: ${workspace.connectorsCount} registered connector(s) ready for safe inspection.`
     );
   }
 
@@ -1070,6 +1466,7 @@ export function reasonWithCtrlMind(params: {
 
   return {
     replyText: parts.join('\n\n'),
+    thinkingSteps,
     matchedConcepts:
       matchedClusters.length > 0 ? matchedClusters : [primary.domain],
     primaryDomain: primary.domain,
@@ -1077,3 +1474,75 @@ export function reasonWithCtrlMind(params: {
     learnedCandidate,
   };
 }
+
+export interface CtrlVisionPillarStatus {
+  id: string;
+  title: string;
+  score: number;
+  summary: string;
+  prompt: string;
+}
+
+export function evaluateCtrlVisionPillars(
+  workspace: MindWorkspaceContext
+): CtrlVisionPillarStatus[] {
+  const securityPillarScore = Math.min(100, workspace.analytics.securityScore);
+  const accountsScore =
+    workspace.accountsCount > 0
+      ? Math.round((workspace.analytics.twoFactorCoveragePct * 0.7) + 30)
+      : 40;
+  const projectsScore =
+    workspace.projectsCount > 0
+      ? Math.max(45, workspace.analytics.milestoneCompletionPct)
+      : 35;
+  const devicesScore =
+    workspace.devicesCount > 0
+      ? Math.min(100, 65 + workspace.devicesCount * 10)
+      : 35;
+  const automationScore =
+    workspace.workflowsCount + workspace.connectorsCount > 0
+      ? Math.min(
+          100,
+          55 + (workspace.workflowsCount + workspace.connectorsCount) * 12
+        )
+      : 35;
+
+  return [
+    {
+      id: 'security-vault',
+      title: 'Security & Vault',
+      score: securityPillarScore,
+      summary: `${workspace.encryptedVaultCount}/${workspace.vaultCount} encrypted · Score ${workspace.analytics.securityScore}/100`,
+      prompt: 'Why does Vault use AES-256-GCM encryption and how do I set an App Security PIN?',
+    },
+    {
+      id: 'accounts-2fa',
+      title: 'Accounts & 2FA',
+      score: accountsScore,
+      summary: `${workspace.accountsCount} accounts · ${workspace.analytics.twoFactorCoveragePct}% 2FA`,
+      prompt: 'Apne accounts, passwords aur 2FA codes CTRL me safe kaha aur kaise save rakhe?',
+    },
+    {
+      id: 'projects-exec',
+      title: 'Projects & Execution',
+      score: projectsScore,
+      summary: `${workspace.projectsCount} projects · ${workspace.analytics.milestoneCompletionPct}% milestones`,
+      prompt: 'How do Projects, milestones, and Today tasks connect inside CTRL?',
+    },
+    {
+      id: 'systems-devices',
+      title: 'Systems & Consented Devices',
+      score: devicesScore,
+      summary: `${workspace.devicesCount} device(s) · Desktop/Mobile Mode`,
+      prompt: 'Laptop aur mobile ko confirmation popup aur 6-digit PIN ke sath kaise connect kare?',
+    },
+    {
+      id: 'automation-apis',
+      title: 'Automation, IoT & APIs',
+      score: automationScore,
+      summary: `${workspace.workflowsCount} workflows · ${workspace.connectorsCount} APIs`,
+      prompt: 'How do Automation Webhooks, MQTT IoT telemetry, and API connectors work together?',
+    },
+  ];
+}
+

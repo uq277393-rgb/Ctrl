@@ -4531,7 +4531,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/',
     title: 'CTRL - Unified Workspace & Command Center | Projects, Accounts, Automation in One Place',
     description:
-      'CTRL is an all-in-one unified workspace. Manage projects, accounts, emails, systems, automation, security and monitoring from one command center.',
+      'Tired of juggling separate apps? CTRL solves project tracking, safe account & 2FA storage, laptop/mobile control, automation, and monitoring in one app.',
     heading: 'CTRL - Unified Workspace & Command Center',
     bodyHtml:
       '<p>CTRL is an all-in-one SaaS workspace designed so individuals, builders, and technical teams can manage daily operations from one unified dashboard. After creating an account, you unlock a private personal command center where Projects, Accounts &amp; Email, Mobile &amp; Systems, Automation, Security, Monitoring, and CTRL Mind work together seamlessly in real time without switching across disconnected browser tools, spreadsheets, or scattered utilities.</p>' +
@@ -4563,7 +4563,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/about',
     title: 'About Ctrl - Control Panel & Platform Overview',
     description:
-      'Learn how Ctrl provides an owner-authorized developer workspace for tasks, Web-SSH operations, IoT telemetry, and scheduled webhook workflows.',
+      'Explore how CTRL solves scattered workflows by uniting encrypted account storage, device control, IoT, Web-SSH, and automation in one browser app.',
     heading: 'About Ctrl - Control Panel',
     bodyHtml:
       '<p>Ctrl is an independent developer productivity and operations web application operated by Zohaib Qureshi (qzohaib489@gmail.com). It brings task planning, project milestones, Web-SSH server administration, MQTT telemetry, and webhook scheduling into one secure workspace.</p>' +
@@ -4575,7 +4575,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/privacy',
     title: 'Privacy Policy | Ctrl - Control Panel',
     description:
-      'Read how Ctrl protects user accounts via Firebase Authentication, browser-local AES-256-GCM encryption, and explicit owner-consented pairing.',
+      'Concerned about account and device privacy? Learn how CTRL isolates data per user with AES-256-GCM vault encryption and PIN-verified device consent.',
     heading: 'Privacy Policy - Ctrl Control Panel',
     bodyHtml:
       '<p>When you sign in via Firebase Authentication (Google Sign-In or Email &amp; Password), Ctrl receives your basic account identifier and email solely to authenticate your workspace and isolate your data from other accounts.</p>' +
@@ -4587,7 +4587,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/iot-control',
     title: 'Control IoT Devices Online - CTRL',
     description:
-      'Control IoT devices online with CTRL using live MQTT telemetry, broker status checks, and owner-authorized controls from one secure dashboard.',
+      'Want to monitor sensors and control IoT devices online without messy tools? Connect MQTT brokers in CTRL for live telemetry and one-click commands.',
     heading: 'Control IoT Devices Online With CTRL',
     bodyHtml:
       '<p>CTRL lets developers, makers, and technical operators monitor and control IoT devices online from a single browser-based workspace. Instead of switching between separate mobile apps, serial monitors, and command-line tools, you can connect your MQTT brokers and authorized endpoints directly inside the CTRL dashboard and manage them securely across desktop and mobile mode.</p>' +
@@ -4609,7 +4609,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/automation-webhooks',
     title: 'Automation Webhooks Setup - CTRL',
     description:
-      'Set up automation webhooks in CTRL to trigger authenticated HTTPS workflows, schedule recurring tasks, and log responses in one web workspace.',
+      'Tired of repeating manual tasks or running cron servers? Automate HTTPS webhooks, custom JSON payloads, and scheduled jobs directly inside CTRL.',
     heading: 'Automation Webhooks Setup in CTRL',
     bodyHtml:
       '<p>Automation webhooks turn repetitive manual tasks into reliable, event-driven workflows. Inside CTRL, you can configure, test, schedule, and inspect authenticated HTTPS webhooks directly from your browser without setting up a separate automation server or maintaining scattered cron scripts for every service integration.</p>' +
@@ -4631,7 +4631,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/remote-device-control',
     title: 'Remote Device Control From One Dashboard - CTRL',
     description:
-      'Control your laptop and mobile devices—or assist consented team devices—from one CTRL dashboard using confirmation popups, 6-digit PINs, and instant disconnect.',
+      'Need to control your laptop from your phone or assist a team device safely? Pair devices inside CTRL with popup approval, 6-digit PIN, and instant lock.',
     heading: 'Remote Device Control From One Dashboard',
     bodyHtml:
       '<p>Managing multiple personal devices or helping a colleague troubleshoot a workstation should not require messy link sharing or risky background software. CTRL brings device control and companion management into one browser dashboard with automatic Desktop Mode and Mobile Mode, explicit confirmation popups, and a time-limited 6-digit verification PIN.</p>' +
@@ -4651,7 +4651,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/save-accounts-safely',
     title: 'Where to Save Accounts, Passwords & 2FA Safely - CTRL',
     description:
-      'Save accounts, Gmail logins, passwords, API keys, and 2FA codes safely in CTRL with browser-local AES-256-GCM encryption and App PIN lock.',
+      'Wondering where to save accounts, Gmail logins, passwords, and 2FA codes safely? Store them inside CTRL with AES-256-GCM encryption and App PIN lock.',
     heading: 'Where to Save Accounts, Passwords & 2FA Safely',
     bodyHtml:
       '<p>Many people wonder where to save their online accounts, emails, passwords, and recovery keys safely without relying on plain text notes or insecure spreadsheets. CTRL combines multi-account login management with a client-side AES-256-GCM Security Vault and built-in TOTP authenticator so your credentials stay encrypted inside your browser.</p>' +
@@ -4671,7 +4671,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/web-ssh-server-monitoring',
     title: 'Web-SSH Server Control & Live Monitoring - CTRL',
     description:
-      'Manage authorized Linux servers via browser Web-SSH, run HTTPS API health checks, and inspect live automation and system logs inside CTRL.',
+      'Managing Linux servers and APIs across too many tabs? Open browser Web-SSH, run HTTPS uptime checks, and inspect live system logs inside CTRL.',
     heading: 'Web-SSH Server Control & Live Monitoring',
     bodyHtml:
       '<p>Checking production APIs, restarting an authorized Linux service, and inspecting webhook logs should not require five separate terminal windows and monitoring tabs. CTRL puts an interactive Web-SSH operations console alongside live API probes, uptime metrics, and activity logs in a single command center.</p>' +
@@ -4691,7 +4691,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/projects-ctrl-mind',
     title: 'Project Management & CTRL Mind Workspace - CTRL',
     description:
-      'Organize projects, milestones, daily tasks, and Markdown notes alongside CTRL Mind operational planning inside one unified developer workspace.',
+      'Struggling to connect project plans with daily work? Organize milestones, tasks, Markdown notes, and CTRL Mind planning inside one workspace.',
     heading: 'Project Management & CTRL Mind Workspace',
     bodyHtml:
       '<p>Great engineering work connects planning directly to execution. Inside CTRL, your Projects board and CTRL Mind workspace sit right beside your automations, servers, and device tools—so ideas, milestones, daily tasks, and technical notes turn smoothly into finished work.</p>' +
@@ -4711,7 +4711,7 @@ const SEO_ROUTES: Record<string, SeoRouteMeta> = {
     path: '/terms',
     title: 'Terms of Service | Ctrl - Control Panel',
     description:
-      'Review the Terms of Service for Ctrl covering authorized server access, account security, backup exports, and responsible platform usage.',
+      'Read CTRL Terms of Service covering owner-authorized device control, server operations, encrypted backups, and safe multi-account workspace usage.',
     heading: 'Terms of Service - Ctrl Control Panel',
     bodyHtml:
       '<p>Ctrl may only be used on devices, servers, MQTT brokers, and webhooks that you own or have explicit written authorization to administer. Unauthorized monitoring, phishing, or credential misuse is strictly prohibited.</p>' +
@@ -4782,9 +4782,18 @@ function buildSitemapXml(): string {
 
 function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
   const heading = escapeHtmlAttr(meta.heading);
+  const breadcrumbHtml =
+    meta.path === '/'
+      ? ''
+      : `<nav aria-label="Breadcrumb" style="font-size:13px;color:#94a3b8;margin:0 0 10px 0;">` +
+        `<a href="/" style="color:#00E5FF;text-decoration:none;">Home</a>` +
+        ` <span aria-hidden="true">/</span> ` +
+        `<span>${heading}</span>` +
+        `</nav>`;
   return (
     `<div id="root">` +
     `<main style="max-width:820px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;line-height:1.65;">` +
+    `${breadcrumbHtml}` +
     `<h1 style="font-size:30px;font-weight:700;color:#ffffff;margin:0 0 14px 0;">${heading}</h1>` +
     `${meta.bodyHtml}` +
     `<nav aria-label="Primary pages" style="display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:20px;">` +
@@ -4804,6 +4813,130 @@ function buildCrawlableRootHtml(meta: SeoRouteMeta): string {
   );
 }
 
+function buildJsonLdForMeta(meta: SeoRouteMeta, canonicalUrl: string): string {
+  const breadcrumb = {
+    '@type': 'BreadcrumbList',
+    itemListElement:
+      meta.path === '/'
+        ? [
+            {
+              '@type': 'ListItem',
+              position: 1,
+              name: 'Home',
+              item: `${SEO_ORIGIN}/`,
+            },
+          ]
+        : [
+            {
+              '@type': 'ListItem',
+              position: 1,
+              name: 'Home',
+              item: `${SEO_ORIGIN}/`,
+            },
+            {
+              '@type': 'ListItem',
+              position: 2,
+              name: meta.heading,
+              item: canonicalUrl,
+            },
+          ],
+  };
+
+  if (meta.path === '/') {
+    const schema = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'WebApplication',
+          name: 'CTRL',
+          alternateName: 'CTRL - Unified Workspace & Command Center',
+          url: canonicalUrl,
+          applicationCategory: 'DeveloperApplication',
+          operatingSystem: 'Web',
+          description: meta.description,
+          publisher: {
+            '@type': 'Organization',
+            name: 'CTRL Platform',
+            email: 'qzohaib489@gmail.com',
+          },
+          featureList: [
+            'Projects & Task Milestones',
+            'Accounts & Email Management',
+            'Mobile & Systems Pairing + Web-SSH',
+            'Automation Webhooks & MQTT IoT Control',
+            'Security AES-256-GCM Vault & PIN Lock',
+            'Monitoring Logs & JSON Backups',
+            'CTRL Mind Operational Workspace',
+          ],
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: 'What is CTRL?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'CTRL is a unified browser-based SaaS workspace and command center. Once you sign in, you get a personal dashboard combining Projects, Accounts & Email, Mobile & Systems, Automation, Security, Monitoring, and CTRL Mind in one place.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Is CTRL free?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Yes, CTRL is free to sign up and use directly in any modern desktop or mobile web browser with no external software installers required.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'How to create account in CTRL?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'In the sign-in panel on the CTRL landing page, select Create Account, enter your display name, email address, and password, tick both permission and agreement checkboxes, and click Create Account—or sign in instantly with Google.',
+              },
+            },
+          ],
+        },
+        breadcrumb,
+      ],
+    };
+    return JSON.stringify(schema).replace(/</g, '\\u003c');
+  }
+
+  const isLegalOrInfo =
+    meta.path === '/about' || meta.path === '/privacy' || meta.path === '/terms';
+  const pageSchema = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': isLegalOrInfo ? 'WebPage' : 'TechArticle',
+        headline: meta.heading,
+        name: meta.title,
+        description: meta.description,
+        url: canonicalUrl,
+        dateModified: SEO_LASTMOD,
+        image: SEO_OG_IMAGE,
+        author: {
+          '@type': 'Organization',
+          name: 'CTRL Platform',
+        },
+        publisher: {
+          '@type': 'Organization',
+          name: 'CTRL Platform',
+          email: 'qzohaib489@gmail.com',
+        },
+        mainEntityOfPage: {
+          '@type': 'WebPage',
+          '@id': canonicalUrl,
+        },
+      },
+      breadcrumb,
+    ],
+  };
+  return JSON.stringify(pageSchema).replace(/</g, '\\u003c');
+}
+
 function getRobotsDirectiveForPath(pathname: string): string {
   const norm = normalizeSeoPath(pathname);
   return norm in SEO_ROUTES ? 'index, follow' : 'noindex, follow';
@@ -4817,6 +4950,7 @@ function injectSeoIntoHtml(html: string, pathname: string): string {
   const safeCanonical = escapeHtmlAttr(canonicalUrl);
   const safeOgImage = escapeHtmlAttr(SEO_OG_IMAGE);
   const robotsDirective = getRobotsDirectiveForPath(pathname);
+  const jsonLd = buildJsonLdForMeta(meta, canonicalUrl);
 
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/i, '')
@@ -4824,7 +4958,8 @@ function injectSeoIntoHtml(html: string, pathname: string): string {
     .replace(/<meta\s+name=["']description["'][^>]*>/gi, '')
     .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
     .replace(/<meta\s+property=["']og:(?:title|description|image|url|type|site_name)["'][^>]*>/gi, '')
-    .replace(/<meta\s+name=["']twitter:(?:card|title|description|image)["'][^>]*>/gi, '');
+    .replace(/<meta\s+name=["']twitter:(?:card|title|description|image)["'][^>]*>/gi, '')
+    .replace(/<script\s+type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
 
   const seoHeadTags = [
     `<title>${safeTitle}</title>`,
@@ -4841,6 +4976,7 @@ function injectSeoIntoHtml(html: string, pathname: string): string {
     `<meta name="twitter:title" content="${safeTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
     `<meta name="twitter:image" content="${safeOgImage}" />`,
+    `<script type="application/ld+json">${jsonLd}</script>`,
   ].join('\n    ');
 
   out = out.replace(/<\/head>/i, `    ${seoHeadTags}\n  </head>`);

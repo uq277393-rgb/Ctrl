@@ -1,5 +1,5 @@
-import React from 'react';
-import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Copy, RefreshCw, Sparkles, X } from 'lucide-react';
 
 interface AppUpdateModalProps {
   open: boolean;
@@ -20,6 +20,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   onUpdate,
   onSkip,
 }) => {
+  const [copiedUrl, setCopiedUrl] = useState(false);
   if (!open) return null;
 
   return (
@@ -88,15 +89,22 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           </button>
 
           {apkDownloadUrl && (
-            <a
-              href={apkDownloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 transition-colors"
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(apkDownloadUrl);
+                setCopiedUrl(true);
+                window.setTimeout(() => setCopiedUrl(false), 1600);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 transition-colors cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Release Link</span>
-            </a>
+              {copiedUrl ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copiedUrl ? 'Copied' : 'Copy Link'}</span>
+            </button>
           )}
 
           <button

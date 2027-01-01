@@ -12,6 +12,10 @@ import {
   RotateCcw,
   BookOpen,
   Lightbulb,
+  ChevronDown,
+  ChevronUp,
+  FastForward,
+  Compass,
 } from 'lucide-react';
 import type {
   MindActionType,
@@ -23,6 +27,7 @@ import type {
 } from '../types';
 import {
   BUILTIN_MIND_SKILLS,
+  evaluateCtrlVisionPillars,
   reasonWithCtrlMind,
   type MindWorkspaceContext,
 } from '../utils/ctrlMind';
@@ -109,6 +114,23 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
   const [executedMsgIds, setExecutedMsgIds] = useState<Record<string, string>>(
     {}
   );
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [activeStream, setActiveStream] = useState<{
+    msgId: string;
+    phase: 'thinking' | 'streaming';
+    thinkingSteps: string[];
+    activeStepIdx: number;
+    tokens: string[];
+    revealedCount: number;
+    fullText: string;
+    matchedConcepts: string[];
+    suggestedAction?: MindChatMessage['suggestedAction'];
+    learnedNote?: string;
+    timestamp: string;
+  } | null>(null);
+  const streamTimerRef = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // Admin Training Studio state
@@ -207,9 +229,94 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
     [candidates]
   );
 
+  const clearStreamTimer = useCallback(() => {
+    if (streamTimerRef.current !== null) {
+      window.clearTimeout(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearStreamTimer();
+    };
+  }, [clearStreamTimer]);
+
+  const finalizeActiveStream = useCallback(() => {
+    clearStreamTimer();
+    setActiveStream((current) => {
+      if (!current) return null;
+      const completedMsg: MindChatMessage = {
+        id: current.msgId,
+        role: 'ctrl',
+        text: current.fullText,
+        thinkingSteps: current.thinkingSteps,
+        matchedConcepts: current.matchedConcepts,
+        suggestedAction: current.suggestedAction,
+        learnedNote: current.learnedNote,
+        timestamp: current.timestamp,
+      };
+      setMessages((prev) =>
+        prev.some((m) => m.id === completedMsg.id)
+          ? prev
+          : [...prev, completedMsg]
+      );
+      return null;
+    });
+  }, [clearStreamTimer]);
+
+  // Drive progressive thinking steps -> slow word-by-word writing animation
+  useEffect(() => {
+    if (!activeStream) return;
+
+    if (activeStream.phase === 'thinking') {
+      streamTimerRef.current = window.setTimeout(() => {
+        setActiveStream((prev) => {
+          if (!prev || prev.phase !== 'thinking') return prev;
+          if (prev.activeStepIdx + 1 < prev.thinkingSteps.length) {
+            return { ...prev, activeStepIdx: prev.activeStepIdx + 1 };
+          }
+          return { ...prev, phase: 'streaming', revealedCount: 1 };
+        });
+      }, 460);
+      return () => clearStreamTimer();
+    }
+
+    if (activeStream.revealedCount < activeStream.tokens.length) {
+      streamTimerRef.current = window.setTimeout(() => {
+        setActiveStream((prev) => {
+          if (!prev || prev.phase !== 'streaming') return prev;
+          const nextCount = Math.min(prev.tokens.length, prev.revealedCount + 1);
+          return { ...prev, revealedCount: nextCount };
+        });
+      }, 42);
+      return () => clearStreamTimer();
+    }
+
+    // All words finished -> pause briefly then commit clean message card
+    streamTimerRef.current = window.setTimeout(() => {
+      finalizeActiveStream();
+    }, 140);
+    return () => clearStreamTimer();
+  }, [activeStream, clearStreamTimer, finalizeActiveStream]);
+
+  useEffect(() => {
+    if (activeStream) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeStream?.phase, activeStream?.activeStepIdx, activeStream?.revealedCount]);
+
+  const visionPillars = useMemo(
+    () => evaluateCtrlVisionPillars(workspace),
+    [workspace]
+  );
+
   const sendPrompt = useCallback(async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed) return;
+
+    // Commit any previous unfinished stream cleanly before starting next turn
+    finalizeActiveStream();
 
     const userMsg: MindChatMessage = {
       id: createMsgId(),
@@ -227,7 +334,33 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
       captureLearning,
     });
 
-    let learnedNote: string | undefined;
+    const msgId = createMsgId();
+    const tokens = result.replyText.match(/\S+\s*/g) || [result.replyText];
+    const timestamp = new Date().toISOString();
+
+    if (result.matchedConcepts.length > 0) {
+      setConversationConcepts(result.matchedConcepts.slice(0, 4));
+    }
+
+    setMessages((prev) => [...prev, userMsg]);
+    setChatInput('');
+    setActiveStream({
+      msgId,
+      phase: 'thinking',
+      thinkingSteps: result.thinkingSteps,
+      activeStepIdx: 0,
+      tokens,
+      revealedCount: 0,
+      fullText: result.replyText,
+      matchedConcepts: result.matchedConcepts,
+      suggestedAction: result.suggestedAction,
+      timestamp,
+    });
+
+    window.setTimeout(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+
     if (result.learnedCandidate) {
       const key = result.learnedCandidate.insightText
         .toLowerCase()
@@ -244,7 +377,13 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
           deduplicated?: boolean;
         }>(res);
         if (data.ok && !data.deduplicated) {
-          learnedNote = `Learned "${result.learnedCandidate.topic}" and saved into CTRL Mind's adaptive queue.`;
+          const note = `Learned "${result.learnedCandidate.topic}" and saved into CTRL Mind's adaptive queue.`;
+          setActiveStream((prev) =>
+            prev && prev.msgId === msgId ? { ...prev, learnedNote: note } : prev
+          );
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, learnedNote: note } : m))
+          );
           if (isAdmin) {
             void loadAdminMindState();
           }
@@ -253,26 +392,6 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
         // Non-blocking learning submission
       }
     }
-
-    if (result.matchedConcepts.length > 0) {
-      setConversationConcepts(result.matchedConcepts.slice(0, 4));
-    }
-
-    const ctrlMsg: MindChatMessage = {
-      id: createMsgId(),
-      role: 'ctrl',
-      text: result.replyText,
-      matchedConcepts: result.matchedConcepts,
-      suggestedAction: result.suggestedAction,
-      learnedNote,
-      timestamp: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, userMsg, ctrlMsg]);
-    setChatInput('');
-    window.setTimeout(() => {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 60);
   }, [
     activeSkills,
     workspace,
@@ -281,6 +400,7 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
     captureLearning,
     isAdmin,
     loadAdminMindState,
+    finalizeActiveStream,
   ]);
 
   useEffect(() => {
@@ -546,6 +666,8 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  clearStreamTimer();
+                  setActiveStream(null);
                   setMessages((prev) => prev.slice(0, 1));
                   setConversationConcepts([]);
                 }}
@@ -571,6 +693,44 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
                         : 'bg-[#07101F] border border-white/10 text-slate-200'
                     }`}
                   >
+                    {msg.role === 'ctrl' &&
+                      msg.thinkingSteps &&
+                      msg.thinkingSteps.length > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTraces((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#00E5FF]/80 hover:text-[#00E5FF] cursor-pointer"
+                          >
+                            <Brain className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              Thought through {msg.thinkingSteps.length} steps
+                            </span>
+                            {expandedTraces[msg.id] ? (
+                              <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                            )}
+                          </button>
+
+                          {expandedTraces[msg.id] && (
+                            <ul className="mt-2 rounded-xl border border-white/8 bg-[#050B14]/70 px-3 py-2 space-y-1 text-[11px] font-mono text-slate-400">
+                              {msg.thinkingSteps.map((step, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <span className="text-[#00E5FF]">✓</span>
+                                  <span>{step}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
                     <p className="whitespace-pre-wrap break-words">
                       {msg.text}
                     </p>
@@ -608,6 +768,75 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
                   </div>
                 </div>
               ))}
+
+              {/* Active Thinking + Slow Word-by-Word Streaming Bubble */}
+              {activeStream && (
+                <div className="flex flex-col items-start">
+                  <div className="max-w-[90%] sm:max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed space-y-2.5 bg-[#07101F] border border-[#00E5FF]/35 text-slate-200 shadow-[0_0_24px_rgba(0,229,255,0.08)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="inline-flex items-center gap-2 text-xs font-mono text-[#00E5FF]">
+                        <Brain
+                          className="h-3.5 w-3.5 animate-pulse"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {activeStream.phase === 'thinking'
+                            ? 'CTRL Mind is thinking...'
+                            : 'CTRL Mind is writing...'}
+                        </span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={finalizeActiveStream}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-0.5 text-[11px] font-mono text-slate-300 hover:border-[#00E5FF]/40 hover:text-white cursor-pointer"
+                      >
+                        <FastForward className="h-3 w-3" aria-hidden="true" />
+                        <span>Show Full</span>
+                      </button>
+                    </div>
+
+                    <ul className="rounded-xl border border-white/8 bg-[#050B14]/75 px-3 py-2 space-y-1 text-[11px] font-mono">
+                      {activeStream.thinkingSteps
+                        .slice(
+                          0,
+                          activeStream.phase === 'thinking'
+                            ? activeStream.activeStepIdx + 1
+                            : activeStream.thinkingSteps.length
+                        )
+                        .map((step, idx) => {
+                          const isCurrent =
+                            activeStream.phase === 'thinking' &&
+                            idx === activeStream.activeStepIdx;
+                          return (
+                            <li
+                              key={idx}
+                              className={`flex items-start gap-2 ${
+                                isCurrent ? 'text-[#00E5FF]' : 'text-slate-400'
+                              }`}
+                            >
+                              <span>{isCurrent ? '◌' : '✓'}</span>
+                              <span>{step}</span>
+                            </li>
+                          );
+                        })}
+                    </ul>
+
+                    {activeStream.phase === 'streaming' && (
+                      <p className="whitespace-pre-wrap break-words">
+                        {activeStream.tokens
+                          .slice(0, activeStream.revealedCount)
+                          .join('')}
+                        <span
+                          className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#00E5FF] animate-pulse"
+                          aria-hidden="true"
+                        />
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div ref={chatEndRef} />
             </div>
 
@@ -651,18 +880,61 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
             </form>
           </section>
 
-          {/* Conceptual Prompts & Capabilities Sidebar */}
+          {/* Conceptual Prompts, Vision Alignment & Capabilities Sidebar */}
           <aside className="lg:col-span-4 space-y-4">
+            <div className="ctrl-glass rounded-2xl p-5 space-y-3 border border-[#7B61FF]/25">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-white font-semibold text-sm">
+                  <Compass className="h-4 w-4 text-[#00E5FF]" aria-hidden="true" />
+                  <span>CTRL 5-Pillar Vision Alignment</span>
+                </div>
+                <span className="text-[11px] font-mono text-[#00E5FF]">
+                  Live
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Click any CTRL pillar to get live guidance from CTRL Mind.
+              </p>
+              <div className="space-y-2.5">
+                {visionPillars.map((pillar) => (
+                  <button
+                    key={pillar.id}
+                    type="button"
+                    onClick={() => void sendPrompt(pillar.prompt)}
+                    className="w-full text-left rounded-xl border border-white/8 bg-[#07101F] p-3 hover:border-[#00E5FF]/45 transition-colors cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-white">
+                        {pillar.title}
+                      </span>
+                      <span className="font-mono text-[#00E5FF] tabular-nums">
+                        {pillar.score}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-white/8 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#7B61FF]"
+                        style={{ width: `${pillar.score}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-400 truncate">
+                      {pillar.summary}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="ctrl-glass rounded-2xl p-5 space-y-3">
               <h2 className="text-sm font-semibold text-white">
                 Explore Concepts &amp; Actions
               </h2>
               <div className="space-y-2">
                 {[
+                  'Apne accounts, passwords aur 2FA codes CTRL me safe kaha save rakhe?',
+                  'Laptop ko mobile ke saath confirmation popup aur 6-digit PIN se kaise connect kare?',
+                  'App Security PIN lock kaise lagaye aur multi-account switch kaise kare?',
                   'What is my current workspace & security status?',
-                  'Why does Vault use AES-256-GCM encryption?',
-                  'How do Mobile & PC device controls and invites work?',
-                  'How can I automate security checks on a schedule?',
                   'Teach CTRL: Always use unique passwords and enable 2FA because password reuse causes cascading breaches.',
                 ].map((sample) => (
                   <button
@@ -683,8 +955,8 @@ export const CtrlMindPage: React.FC<CtrlMindPageProps> = ({
                 <span>How CTRL Mind Works</span>
               </div>
               <p>
-                • Conceptual reasoning in English &amp; Roman Urdu across all
-                CTRL modules.
+                • Thinks step-by-step first, then streams clear responses in
+                English &amp; Roman Urdu across all CTRL modules.
               </p>
               <p>
                 • Reads your real tasks, projects, 2FA coverage, Vault locks,

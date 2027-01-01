@@ -29,6 +29,7 @@ import {
   MessageSquare,
   Power,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { apiFetch, getApiBaseUrl, readApiJson } from '../utils/api';
 import { ConsentCheckbox } from './ConsentCheckbox';
@@ -146,6 +147,9 @@ export const MyMobileControlPage: React.FC<MyMobileControlPageProps> = ({
   const [cmdFeedback, setCmdFeedback] = useState<Record<string, string>>({});
   const [showSecurityLog, setShowSecurityLog] = useState(false);
   const [showDesktopAgent, setShowDesktopAgent] = useState(false);
+  const [gpsModalDevice, setGpsModalDevice] = useState<PairedDeviceRecord | null>(
+    null
+  );
 
   const desktopAgentCode = `// CTRL 24/7 Background Desktop / Server Agent (Node.js 18+, Zero Dependencies)
 // Run: CTRL_SERVER="${typeof window !== 'undefined' ? window.location.origin : 'https://your-ctrl-url'}" CTRL_PAIR_TOKEN="PASTE_TOKEN" CTRL_PAIR_PIN="123456" node ctrl-desktop-agent.mjs
@@ -1243,18 +1247,17 @@ start();
                     </button>
 
                     {dev.lastLocation && (
-                      <a
-                        href={`https://maps.google.com/?q=${dev.lastLocation.lat},${dev.lastLocation.lng}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                      <button
+                        type="button"
+                        onClick={() => setGpsModalDevice(dev)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
+                        <MapPin className="h-3.5 w-3.5" />
                         <span>
-                          GPS: {dev.lastLocation.lat.toFixed(4)},{' '}
+                          View Map: {dev.lastLocation.lat.toFixed(4)},{' '}
                           {dev.lastLocation.lng.toFixed(4)}
                         </span>
-                      </a>
+                      </button>
                     )}
                   </div>
 
@@ -1435,6 +1438,80 @@ start();
           </div>
         )}
       </section>
+
+      {/* In-App GPS Location & Map Viewer Modal */}
+      {gpsModalDevice?.lastLocation && (() => {
+        const { lat, lng, accuracy } = gpsModalDevice.lastLocation;
+        const delta = 0.012;
+        const osmBbox = `${(lng - delta).toFixed(6)},${(lat - delta).toFixed(6)},${(lng + delta).toFixed(6)},${(lat + delta).toFixed(6)}`;
+        const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(osmBbox)}&layer=mapnik&marker=${encodeURIComponent(`${lat},${lng}`)}`;
+        const coordString = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="inapp-gps-title"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-[#050B14]/85 p-4 backdrop-blur-md"
+          >
+            <div className="ctrl-glass w-full max-w-2xl rounded-2xl border border-emerald-500/35 bg-[#07101F] p-5 space-y-4 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-emerald-400">
+                    Inside CTRL · Device GPS Telemetry
+                  </p>
+                  <h3
+                    id="inapp-gps-title"
+                    className="text-lg font-semibold text-white mt-0.5"
+                  >
+                    {gpsModalDevice.deviceName} Location
+                  </h3>
+                  <p className="text-xs font-mono text-slate-400 mt-0.5">
+                    Lat: {lat.toFixed(6)} · Lng: {lng.toFixed(6)}
+                    {typeof accuracy === 'number'
+                      ? ` · ±${Math.round(accuracy)}m`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(`gps-${gpsModalDevice.id}`, coordString)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-[#00E5FF]/40 cursor-pointer"
+                  >
+                    {copiedField === `gps-${gpsModalDevice.id}` ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copiedField === `gps-${gpsModalDevice.id}`
+                        ? 'Copied'
+                        : 'Copy GPS'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGpsModalDevice(null)}
+                    aria-label="Close GPS map viewer"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 overflow-hidden bg-[#050B14] h-80">
+                <iframe
+                  title={`GPS map for ${gpsModalDevice.deviceName}`}
+                  src={osmEmbedUrl}
+                  className="w-full h-full border-0"
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
+

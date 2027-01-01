@@ -6,7 +6,6 @@ import {
   Plus,
   Search,
   RefreshCw,
-  ExternalLink,
   Copy,
   Check,
   Trash2,
@@ -353,16 +352,13 @@ export const DeviceChatSyncPage: React.FC<DeviceChatSyncPageProps> = ({
       setDraftText('');
       if (data.deepLink && isSafeExternalLink(data.deepLink)) {
         setLastDeepLink(data.deepLink);
-        if (channelToUse === 'direct-link') {
-          window.open(data.deepLink, '_blank', 'noopener,noreferrer');
-        }
       }
       if (data.errorDetail) {
         setError(data.errorDetail);
       } else if (channelToUse === 'whatsapp-cloud-api') {
         flashNotice('Message sent via WhatsApp Business Cloud API.');
       } else if (channelToUse === 'direct-link') {
-        flashNotice('Opening official app chat link...');
+        flashNotice('Prepared inside CTRL — copy link below or push to paired phone.');
       } else {
         flashNotice('Pushed message to your paired phone — tap Open on phone to send!');
       }
@@ -1343,17 +1339,19 @@ export const DeviceChatSyncPage: React.FC<DeviceChatSyncPageProps> = ({
               {lastDeepLink && isSafeExternalLink(lastDeepLink) && (
                 <div className="mx-4 mb-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
                   <span className="text-emerald-200 truncate">
-                    Official {activeThread.appLabel} link ready to open directly:
+                    {activeThread.appLabel} dispatch URI ready inside CTRL:
                   </span>
-                  <a
-                    href={lastDeepLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#050B14] shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(lastDeepLink);
+                      flashNotice(`Copied ${activeThread.appLabel} dispatch link inside CTRL.`);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#050B14] shrink-0 cursor-pointer"
                   >
-                    <ExternalLink className="h-3 w-3" />
-                    <span>Open {activeThread.appLabel}</span>
-                  </a>
+                    <Copy className="h-3 w-3" />
+                    <span>Copy Link</span>
+                  </button>
                 </div>
               )}
 
@@ -1384,7 +1382,7 @@ export const DeviceChatSyncPage: React.FC<DeviceChatSyncPageProps> = ({
                         : 'border-white/10 text-slate-400 hover:text-white'
                     }`}
                   >
-                    Open {activeThread.appLabel} Link
+                    Prepare {activeThread.appLabel} Dispatch
                   </button>
                   {activeThread.app === 'whatsapp' && (
                     <button

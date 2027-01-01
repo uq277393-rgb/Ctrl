@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   Eye,
   EyeOff,
-  ExternalLink,
   RefreshCw,
 } from 'lucide-react';
 import type { DetectedDeviceMode, DeviceModePreference } from '../types';
@@ -657,15 +656,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       </>
                     )}
                     {accountProviderId === 'google.com' && (
-                      <a
-                        href="https://myaccount.google.com/security"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:text-[#00E5FF]"
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('security-pin')}
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
                       >
-                        <span>Google Security</span>
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </a>
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Manage CTRL PIN</span>
+                      </button>
                     )}
                   </div>
                 </div>

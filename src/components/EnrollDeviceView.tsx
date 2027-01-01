@@ -646,7 +646,8 @@ export const EnrollDeviceView: React.FC<EnrollDeviceViewProps> = ({
     if (/^(tel:|sms:|mailto:|whatsapp:|youtube:|tg:|instagram:|fb:|spotify:|geo:|maps:|zoomus:|slack:|discord:)/i.test(uri)) {
       window.location.href = uri;
     } else {
-      window.location.assign(uri);
+      // Keep web URLs inside CTRL rather than navigating the tab outside
+      setRobotStatusBanner(`URL ready inside CTRL: ${uri}`);
     }
   }, []);
 

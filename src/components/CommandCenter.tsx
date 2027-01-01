@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
   Square,
@@ -24,6 +24,7 @@ import {
   BookOpen,
   BarChart3,
   Activity,
+  FastForward,
 } from 'lucide-react';
 import {
   analyzeCtrlInstruction,
@@ -49,6 +50,11 @@ interface CoordinatorOutputEntry {
   id: string;
   query: string;
   aiReply: string;
+  thinkingSteps?: string[];
+  phase: 'thinking' | 'streaming' | 'done';
+  activeStepIdx: number;
+  tokens: string[];
+  revealedCount: number;
   matchedConcepts: string[];
   suggestedAction?: {
     label: string;
@@ -138,13 +144,131 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   const [ollamaModel, setOllamaModel] = useState('llama3.2');
   const [ollamaOutput, setOllamaOutput] = useState('');
   const [ollamaSourceLabel, setOllamaSourceLabel] = useState('');
+  const [ollamaThinkingSteps, setOllamaThinkingSteps] = useState<string[]>([]);
+  const [ollamaPhase, setOllamaPhase] = useState<'idle' | 'thinking' | 'streaming' | 'done'>('idle');
+  const [ollamaStepIdx, setOllamaStepIdx] = useState(0);
   const [ollamaBusy, setOllamaBusy] = useState(false);
   const [ollamaError, setOllamaError] = useState('');
+  const coordTimerRef = useRef<number | null>(null);
+  const multiTimerRef = useRef<number | null>(null);
 
   const [taskInput, setTaskInput] = useState('');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteText, setNoteText] = useState('');
   const [noteError, setNoteError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (coordTimerRef.current !== null) window.clearTimeout(coordTimerRef.current);
+      if (multiTimerRef.current !== null) window.clearTimeout(multiTimerRef.current);
+    };
+  }, []);
+
+  // Animate Coordinator Feed thinking steps -> slow word-by-word reveal
+  const activeCoordItem = coordinatorOutputs.find((c) => c.phase !== 'done');
+  useEffect(() => {
+    if (!activeCoordItem) return;
+    if (coordTimerRef.current !== null) {
+      window.clearTimeout(coordTimerRef.current);
+    }
+
+    if (activeCoordItem.phase === 'thinking') {
+      coordTimerRef.current = window.setTimeout(() => {
+        setCoordinatorOutputs((prev) =>
+          prev.map((item) => {
+            if (item.id !== activeCoordItem.id || item.phase !== 'thinking') return item;
+            const totalSteps = item.thinkingSteps?.length || 0;
+            if (item.activeStepIdx + 1 < totalSteps) {
+              return { ...item, activeStepIdx: item.activeStepIdx + 1 };
+            }
+            return { ...item, phase: 'streaming', revealedCount: 1 };
+          })
+        );
+      }, 420);
+      return () => {
+        if (coordTimerRef.current !== null) window.clearTimeout(coordTimerRef.current);
+      };
+    }
+
+    if (activeCoordItem.revealedCount < activeCoordItem.tokens.length) {
+      coordTimerRef.current = window.setTimeout(() => {
+        setCoordinatorOutputs((prev) =>
+          prev.map((item) =>
+            item.id === activeCoordItem.id && item.phase === 'streaming'
+              ? {
+                  ...item,
+                  revealedCount: Math.min(item.tokens.length, item.revealedCount + 1),
+                }
+              : item
+          )
+        );
+      }, 38);
+      return () => {
+        if (coordTimerRef.current !== null) window.clearTimeout(coordTimerRef.current);
+      };
+    }
+
+    coordTimerRef.current = window.setTimeout(() => {
+      setCoordinatorOutputs((prev) =>
+        prev.map((item) =>
+          item.id === activeCoordItem.id ? { ...item, phase: 'done' } : item
+        )
+      );
+    }, 100);
+    return () => {
+      if (coordTimerRef.current !== null) window.clearTimeout(coordTimerRef.current);
+    };
+  }, [
+    activeCoordItem?.id,
+    activeCoordItem?.phase,
+    activeCoordItem?.activeStepIdx,
+    activeCoordItem?.revealedCount,
+  ]);
+
+  const startMultiCtrlMindStream = (
+    sourceLabel: string,
+    fullReply: string,
+    steps: string[]
+  ) => {
+    if (multiTimerRef.current !== null) {
+      window.clearTimeout(multiTimerRef.current);
+      multiTimerRef.current = null;
+    }
+    const tokens = fullReply.match(/\S+\s*/g) || [fullReply];
+    setOllamaError('');
+    setOllamaSourceLabel(sourceLabel);
+    setOllamaThinkingSteps(steps);
+    setOllamaStepIdx(0);
+    setOllamaOutput('');
+    setOllamaPhase('thinking');
+
+    let stepIdx = 0;
+    let wordIdx = 0;
+
+    const tickThink = () => {
+      if (stepIdx + 1 < steps.length) {
+        stepIdx += 1;
+        setOllamaStepIdx(stepIdx);
+        multiTimerRef.current = window.setTimeout(tickThink, 420);
+      } else {
+        setOllamaPhase('streaming');
+        tickStream();
+      }
+    };
+
+    const tickStream = () => {
+      if (wordIdx < tokens.length) {
+        wordIdx += 1;
+        setOllamaOutput(tokens.slice(0, wordIdx).join(''));
+        multiTimerRef.current = window.setTimeout(tickStream, 38);
+      } else {
+        setOllamaPhase('done');
+        multiTimerRef.current = null;
+      }
+    };
+
+    multiTimerRef.current = window.setTimeout(tickThink, 420);
+  };
 
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
@@ -178,7 +302,28 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
       setCoordContextClusters(mindRes.matchedConcepts.slice(0, 4));
     }
 
-    let learnedNote: string | undefined;
+    const entryId = `coord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const tokens = mindRes.replyText.match(/\S+\s*/g) || [mindRes.replyText];
+    setCoordinatorOutputs((prev) =>
+      [
+        {
+          id: entryId,
+          query: trimmed,
+          aiReply: mindRes.replyText,
+          thinkingSteps: mindRes.thinkingSteps,
+          phase: 'thinking' as const,
+          activeStepIdx: 0,
+          tokens,
+          revealedCount: 0,
+          matchedConcepts: mindRes.matchedConcepts,
+          suggestedAction: mindRes.suggestedAction,
+          timestamp: new Date().toISOString(),
+        },
+        ...prev.map((p) => ({ ...p, phase: 'done' as const, revealedCount: p.tokens.length })),
+      ].slice(0, 4)
+    );
+    setInstructionInput('');
+
     if (mindRes.learnedCandidate) {
       const key = mindRes.learnedCandidate.insightText
         .toLowerCase()
@@ -186,26 +331,14 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
       setRecentCoordLearned((prev) => [key, ...prev].slice(0, 20));
       const queued = await onLearnMindCandidate(mindRes.learnedCandidate);
       if (queued) {
-        learnedNote = `Insight "${mindRes.learnedCandidate.topic}" saved to CTRL Mind learning memory.`;
+        const note = `Insight "${mindRes.learnedCandidate.topic}" saved to CTRL Mind learning memory.`;
+        setCoordinatorOutputs((prev) =>
+          prev.map((item) =>
+            item.id === entryId ? { ...item, learnedNote: note } : item
+          )
+        );
       }
     }
-
-    const entryId = `coord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setCoordinatorOutputs((prev) =>
-      [
-        {
-          id: entryId,
-          query: trimmed,
-          aiReply: mindRes.replyText,
-          matchedConcepts: mindRes.matchedConcepts,
-          suggestedAction: mindRes.suggestedAction,
-          learnedNote,
-          timestamp: new Date().toISOString(),
-        },
-        ...prev,
-      ].slice(0, 4)
-    );
-    setInstructionInput('');
   };
 
   const handleApprovePlan = () => {
@@ -244,7 +377,6 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   const handleRunMultiCtrlMind = () => {
     const clean = multiGoal.trim();
     if (!clean) return;
-    setOllamaError('');
     const result = reasonWithCtrlMind({
       query: clean,
       skills: mindSkills,
@@ -253,13 +385,16 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
       recentLearnedKeys: recentCoordLearned,
       captureLearning: false,
     });
-    setOllamaSourceLabel('CTRL Mind');
-    setOllamaOutput(result.replyText);
+    startMultiCtrlMindStream('CTRL Mind', result.replyText, result.thinkingSteps);
   };
 
   const handleRunLocalOllama = async () => {
     const clean = multiGoal.trim();
     if (!clean) return;
+    if (multiTimerRef.current !== null) {
+      window.clearTimeout(multiTimerRef.current);
+      multiTimerRef.current = null;
+    }
     const baseUrl = (ollamaEndpoint.trim() || 'http://127.0.0.1:11434').replace(
       /\/+$/,
       ''
@@ -267,6 +402,8 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
     const modelName = ollamaModel.trim() || 'llama3.2';
     setOllamaBusy(true);
     setOllamaError('');
+    setOllamaThinkingSteps([]);
+    setOllamaPhase('idle');
     setOllamaOutput('');
     setOllamaSourceLabel('');
     try {
@@ -914,7 +1051,13 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => setCoordinatorOutputs([])}
+                onClick={() => {
+                  if (coordTimerRef.current !== null) {
+                    window.clearTimeout(coordTimerRef.current);
+                    coordTimerRef.current = null;
+                  }
+                  setCoordinatorOutputs([]);
+                }}
                 className="text-xs text-slate-400 hover:text-white cursor-pointer"
               >
                 Clear Output
@@ -931,31 +1074,106 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                     <span className="font-semibold text-white">
                       &gt; {item.query}
                     </span>
-                    <span className="font-mono text-slate-500 tabular-nums">
-                      {new Date(item.timestamp).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {item.phase !== 'done' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (coordTimerRef.current !== null) {
+                              window.clearTimeout(coordTimerRef.current);
+                              coordTimerRef.current = null;
+                            }
+                            setCoordinatorOutputs((prev) =>
+                              prev.map((c) =>
+                                c.id === item.id
+                                  ? {
+                                      ...c,
+                                      phase: 'done',
+                                      revealedCount: c.tokens.length,
+                                    }
+                                  : c
+                              )
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-0.5 text-[11px] font-mono text-slate-300 hover:border-[#00E5FF]/40 hover:text-white cursor-pointer"
+                        >
+                          <FastForward className="h-3 w-3" aria-hidden="true" />
+                          <span>Show Full</span>
+                        </button>
+                      )}
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {new Date(item.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
                   </div>
 
-                  <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
-                    {item.aiReply}
-                  </p>
+                  {item.phase !== 'done' && item.thinkingSteps && (
+                    <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#050B14]/75 px-3 py-2">
+                      <p className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#00E5FF]">
+                        <Brain className="h-3 w-3 animate-pulse" aria-hidden="true" />
+                        <span>
+                          {item.phase === 'thinking'
+                            ? 'CTRL Mind is thinking...'
+                            : 'CTRL Mind is writing...'}
+                        </span>
+                      </p>
+                      <ul className="space-y-0.5 text-[11px] font-mono">
+                        {item.thinkingSteps
+                          .slice(
+                            0,
+                            item.phase === 'thinking'
+                              ? item.activeStepIdx + 1
+                              : item.thinkingSteps.length
+                          )
+                          .map((step, i) => {
+                            const isCurrent =
+                              item.phase === 'thinking' && i === item.activeStepIdx;
+                            return (
+                              <li
+                                key={i}
+                                className={
+                                  isCurrent ? 'text-[#00E5FF]' : 'text-slate-400'
+                                }
+                              >
+                                {isCurrent ? '◌ ' : '✓ '}
+                                {step}
+                              </li>
+                            );
+                          })}
+                      </ul>
+                    </div>
+                  )}
 
-                  {item.matchedConcepts.length > 0 && (
+                  {item.phase !== 'thinking' && (
+                    <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+                      {item.phase === 'done'
+                        ? item.aiReply
+                        : item.tokens.slice(0, item.revealedCount).join('')}
+                      {item.phase === 'streaming' && (
+                        <span
+                          className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[#00E5FF] animate-pulse"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </p>
+                  )}
+
+                  {item.phase === 'done' && item.matchedConcepts.length > 0 && (
                     <p className="text-[11px] font-mono text-slate-400">
                       Concepts: {item.matchedConcepts.join(' · ')}
                     </p>
                   )}
 
-                  {item.learnedNote && (
+                  {item.phase === 'done' && item.learnedNote && (
                     <p className="text-[11px] font-mono text-emerald-400">
                       {item.learnedNote}
                     </p>
                   )}
 
-                  {item.suggestedAction && (
+                  {item.phase === 'done' && item.suggestedAction && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
@@ -1055,14 +1273,51 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
               </div>
             )}
 
-            {ollamaOutput && (
-              <div className="rounded-xl border border-emerald-500/25 bg-[#07101F] p-4 space-y-1.5">
+            {(ollamaOutput || ollamaPhase === 'thinking') && (
+              <div className="rounded-xl border border-emerald-500/25 bg-[#07101F] p-4 space-y-2">
                 <span className="text-[11px] font-mono text-emerald-400">
                   {ollamaSourceLabel || `Ollama (${ollamaModel})`} Response
                 </span>
-                <p className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
-                  {ollamaOutput}
-                </p>
+
+                {(ollamaPhase === 'thinking' || ollamaPhase === 'streaming') &&
+                  ollamaThinkingSteps.length > 0 && (
+                    <ul className="rounded-lg border border-white/8 bg-[#050B14]/75 px-3 py-2 space-y-0.5 text-[11px] font-mono">
+                      {ollamaThinkingSteps
+                        .slice(
+                          0,
+                          ollamaPhase === 'thinking'
+                            ? ollamaStepIdx + 1
+                            : ollamaThinkingSteps.length
+                        )
+                        .map((s, i) => {
+                          const isCurrent =
+                            ollamaPhase === 'thinking' && i === ollamaStepIdx;
+                          return (
+                            <li
+                              key={i}
+                              className={
+                                isCurrent ? 'text-[#00E5FF]' : 'text-slate-400'
+                              }
+                            >
+                              {isCurrent ? '◌ ' : '✓ '}
+                              {s}
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  )}
+
+                {ollamaOutput && (
+                  <p className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                    {ollamaOutput}
+                    {ollamaPhase === 'streaming' && (
+                      <span
+                        className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[#00E5FF] animate-pulse"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </p>
+                )}
               </div>
             )}
 
@@ -1108,7 +1363,6 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setOllamaError('');
                           const result = reasonWithCtrlMind({
                             query: variant.prompt,
                             skills: mindSkills,
@@ -1117,8 +1371,11 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                             recentLearnedKeys: recentCoordLearned,
                             captureLearning: false,
                           });
-                          setOllamaSourceLabel(`CTRL Mind · ${variant.target}`);
-                          setOllamaOutput(result.replyText);
+                          startMultiCtrlMindStream(
+                            `CTRL Mind · ${variant.target}`,
+                            result.replyText,
+                            result.thinkingSteps
+                          );
                         }}
                         className="inline-flex items-center gap-1 text-xs text-slate-300 hover:text-[#00E5FF] cursor-pointer"
                       >

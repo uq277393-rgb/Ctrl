@@ -248,6 +248,7 @@ export interface MindChatMessage {
   id: string;
   role: 'user' | 'ctrl';
   text: string;
+  thinkingSteps?: string[];
   matchedConcepts?: string[];
   suggestedAction?: {
     label: string;

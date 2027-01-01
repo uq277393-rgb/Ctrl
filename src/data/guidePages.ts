@@ -34,7 +34,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Manage your laptop & mobile or assist consented devices with PIN verification.',
     title: 'Remote Device Control From One Dashboard - CTRL',
     description:
-      'Control your laptop and mobile devices—or assist consented team devices—from one CTRL dashboard using confirmation popups, 6-digit PINs, and instant disconnect.',
+      'Need to control your laptop from your phone or assist a team device safely? Pair devices inside CTRL with popup approval, 6-digit PIN, and instant lock.',
     heading: 'Remote Device Control From One Dashboard',
     badge: 'DESKTOP MODE · MOBILE MODE · PIN CONSENT',
     accent: 'emerald',
@@ -77,7 +77,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Encrypted AES-256-GCM vault for accounts, Gmail logins, passwords, and 2FA codes.',
     title: 'Where to Save Accounts, Passwords & 2FA Safely - CTRL',
     description:
-      'Save accounts, Gmail logins, passwords, API keys, and 2FA codes safely in CTRL with browser-local AES-256-GCM encryption and App PIN lock.',
+      'Wondering where to save accounts, Gmail logins, passwords, and 2FA codes safely? Store them inside CTRL with AES-256-GCM encryption and App PIN lock.',
     heading: 'Where to Save Accounts, Passwords & 2FA Safely',
     badge: 'AES-256-GCM ENCRYPTED VAULT & ACCOUNT HUB',
     accent: 'amber',
@@ -120,7 +120,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Monitor MQTT sensors and send authorized IoT device commands online.',
     title: 'Control IoT Devices Online - CTRL',
     description:
-      'Control IoT devices online with CTRL using live MQTT telemetry, broker status checks, and owner-authorized controls from one secure dashboard.',
+      'Want to monitor sensors and control IoT devices online without messy tools? Connect MQTT brokers in CTRL for live telemetry and one-click commands.',
     heading: 'Control IoT Devices Online With CTRL',
     badge: 'MQTT TELEMETRY & CONNECTED SENSORS',
     accent: 'cyan',
@@ -169,7 +169,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Schedule HTTPS webhooks, API payloads, and event-driven automations.',
     title: 'Automation Webhooks Setup - CTRL',
     description:
-      'Set up automation webhooks in CTRL to trigger authenticated HTTPS workflows, schedule recurring tasks, and log responses in one web workspace.',
+      'Tired of repeating manual tasks or running cron servers? Automate HTTPS webhooks, custom JSON payloads, and scheduled jobs directly inside CTRL.',
     heading: 'Automation Webhooks Setup in CTRL',
     badge: 'EVENT-DRIVEN HTTPS WORKFLOWS',
     accent: 'violet',
@@ -218,7 +218,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Administer Linux servers via Web-SSH and track live uptime & API logs.',
     title: 'Web-SSH Server Control & Live Monitoring - CTRL',
     description:
-      'Manage authorized Linux servers via browser Web-SSH, run HTTPS API health checks, and inspect live automation and system logs inside CTRL.',
+      'Managing Linux servers and APIs across too many tabs? Open browser Web-SSH, run HTTPS uptime checks, and inspect live system logs inside CTRL.',
     heading: 'Web-SSH Server Control & Live Monitoring',
     badge: 'SYSTEMS CONSOLE & REAL-TIME OBSERVABILITY',
     accent: 'cyan',
@@ -261,7 +261,7 @@ export const GUIDE_PAGES: Record<GuidePageId, GuidePageData> = {
     shortDesc: 'Organize milestones, tasks, Markdown notes, and planning in CTRL Mind.',
     title: 'Project Management & CTRL Mind Workspace - CTRL',
     description:
-      'Organize projects, milestones, daily tasks, and Markdown notes alongside CTRL Mind operational planning inside one unified developer workspace.',
+      'Struggling to connect project plans with daily work? Organize milestones, tasks, Markdown notes, and CTRL Mind planning inside one workspace.',
     heading: 'Project Management & CTRL Mind Workspace',
     badge: 'UNIFIED PLANNING & EXECUTION',
     accent: 'violet',
